@@ -1,328 +1,140 @@
 """
-SafeSchool - Camera Manager Module
+SafeSchool - Face Detector Module
 ===================================
-Работа с камерами (веб-камеры и IP-камеры).
-Получение видеопотока и кадров.
+Детекция (поиск) лиц на кадрах с камеры.
 """
 
 import cv2
 import time
-import threading
-from config import CAMERAS, DEBUG
 
 
-class CameraManager:
-    """
-    Класс для управления камерами.
+class FaceDetector:
+    """Класс для детекции лиц"""
     
-    Поддерживает:
-    - Веб-камеры (для тестов/MVP)
-    - IP-камеры по RTSP (для продакшена)
-    """
+    def __init__(self):
+        # Загружаем классификатор лиц (встроен в OpenCV)
+        self.face_cascade = cv2.CascadeClassifier(
+            cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
+        )
+        
+        # Параметры
+        self.scale_factor = 1.1
+        self.min_neighbors = 5
+        self.min_size = (30, 30)
+        
+        # Статистика
+        self.detection_count = 0
+        
+        print("🔍 Face Detector инициализирован")
     
-    def __init__(self, camera_id="WEBCAM"):
-        """
-        Инициализация камеры.
+    def detect(self, frame):
+        """Найти все лица на кадре"""
+        if frame is None:
+            return []
         
-        Args:
-            camera_id (str): ID камеры из config.CAMERAS (например "WEBCAM", "CAM-01")
-        """
-        self.camera_id = camera_id
-        self.camera = None
-        self.is_running = False
-        self.current_frame = None
-        self.lock = threading.Lock()
+        # Конвертируем в Ч/Б (Haar Cascade требует)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         
-        # Получаем настройки камеры из конфига
-        if camera_id in CAMERAS:
-            self.camera_config = CAMERAS[camera_id]
-            self.camera_name = self.camera_config['name']
-        else:
-            self.camera_config = None
-            self.camera_name = f"Камера {camera_id}"
+        # Ищем лица!
+        faces = self.face_cascade.detectMultiScale(
+            gray,
+            scaleFactor=self.scale_factor,
+            minNeighbors=self.min_neighbors,
+            minSize=self.min_size
+        )
         
-        print(f"📹 Инициализация камеры: {self.camera_name}")
+        if len(faces) > 0:
+            self.detection_count += len(faces)
+        
+        return [(int(x), int(y), int(w), int(h)) for (x, y, w, h) in faces]
     
-    def start(self):
-        """
-        Запуск камеры.
-        
-        Returns:
-            bool: True если успешно, False если ошибка
-        """
-        try:
-            # Определяем источник видео
-            source = self._get_video_source()
-            
-            # Откываем камеру через OpenCV
-            self.camera = cv2.VideoCapture(source)
-            
-            # Проверяем что камера открылась
-            if not self.camera.isOpened():
-                print(f"❌ Не удалось открыть камеру: {self.camera_name}")
-                return False
-            
-            # Настраиваем разрешение (опционально)
-            self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-            
-            # Небольшая пауза чтобы камера инициализировалась
-            time.sleep(0.5)
-            
-            self.is_running = True
-            print(f"✅ Камера запущена: {self.camera_name}")
-            
-            return True
-            
-        except Exception as e:
-            print(f"❌ Ошибка запуска камеры: {e}")
-            return False
+    def detect_single_face(self, frame):
+        """Найти ОДНО самое большое лицо"""
+        faces = self.detect(frame)
+        if not faces:
+            return None
+        return max(faces, key=lambda f: f[2] * f[3])
     
-    def _get_video_source(self):
-        """
-        Определение источника видео (веб-камера или RTSP).
-        
-        Returns:
-            int или str: 0 для веб-камеры или URL для IP-камеры
-        """
-        # Если в конфиге указано использовать веб-камеру
-        if DEBUG.get('use_webcam', False):
-            print("📷 Режим: ВЕБ-КАМЕРА (тестовый)")
-            return 0  # 0 = первая доступная веб-камера
-        
-        # Если есть RTSP URL в конфиге
-        if self.camera_config and self.camera_config.get('rtsp_url'):
-            rtsp_url = self.camera_config['rtsp_url']
-            print(f"🌐 Режим: IP-КАМЕРА ({rtsp_url[:50]}...)")
-            return rtsp_url
-        
-        # По умолчанию - веб-камера
-        print("⚠️  Конфиг не найден, используем веб-камеру")
-        return 0
-    
-    def get_frame(self):
-        """
-        Получение одного кадра с камеры.
-        
-        Returns:
-            numpy.ndarray: Кадр (изображение) или None если ошибка
-        """
-        if not self.is_running or self.camera is None:
+    def get_face_image(self, frame, face_location):
+        """Вырезать только лицо из кадра"""
+        if face_location is None:
             return None
         
-        with self.lock:
-            ret, frame = self.camera.read()
-            
-            if ret:
-                self.current_frame = frame
-                return frame
-            else:
-                print("⚠️  Не удалось получить кадр с камеры")
-                return None
+        x, y, w, h = face_location
+        padding = int(w * 0.1)
+        
+        x1 = max(0, x - padding)
+        y1 = max(0, y - padding)
+        x2 = min(frame.shape[1], x + w + padding)
+        y2 = min(frame.shape[0], y + h + padding)
+        
+        return frame[y1:y2, x1:x2]
     
-    def get_frame_rgb(self):
-        """
-        Получение кадра в RGB формате (нужно для face_recognition).
-        
-        OpenCV использует BGR, а face_recognition хочет RGB.
-        
-        Returns:
-            numpy.ndarray: Кадр в RGB формате
-        """
-        frame = self.get_frame()
-        
-        if frame is not None:
-            # Конвертируем BGR → RGB
-            return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        
-        return None
-    
-    def show_preview(self, window_name="SafeSchool - Camera Preview"):
-        """
-        Показать окно с превью камеры (для отладки).
-        
-        Args:
-            window_name (str): Название окна
-        
-        Note:
-            Нажмите 'q' чтобы закрыть окно
-        """
-        if not DEBUG.get('show_video_window', False):
-            print("ℹ️  Предпросмотр отключён в настройках")
-            return
-        
-        print(f"▶️  Открыто окно предпросмотра (нажмите 'q' для закрытия)")
-        
-        while self.is_running:
-            frame = self.get_frame()
-            
-            if frame is not None:
-                # Добавляем информацию на кадр
-                display_frame = self._add_info_overlay(frame)
-                
-                # Показываем
-                cv2.imshow(window_name, display_frame)
-                
-                # Проверяем нажатие клавиш
-                key = cv2.waitKey(1) & 0xFF
-                
-                if key == ord('q'):  # Q = выход
-                    break
-                elif key == ord('s'):  # S = сохранить скриншот
-                    self._save_screenshot(frame)
-                elif key == ord(' '):  # Пробел = пауза
-                    print("⏸️  Пауза (нажмите любую клавишу для продолжения)")
-                    cv2.waitKey(0)
-            
-            time.sleep(0.03)  # ~30 FPS
-        
-        cv2.destroyWindow(window_name)
-        print("⏹️  Окно предпросмотра закрыто")
-    
-    def _add_info_overlay(self, frame):
-        """
-        Добавление текстовой информации на кадр.
-        
-        Args:
-            frame: Кадр
-        
-        Returns:
-            Кадр с наложенным текстом
-        """
-        import datetime
-        
-        # Создаем копию чтобы не менять оригинал
+    def draw_detections(self, frame, faces):
+        """Нарисовать рамки вокруг лиц"""
         display = frame.copy()
         
-        # Время
-        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cv2.putText(display, timestamp, (10, 30), 
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+        for i, (x, y, w, h) in enumerate(faces):
+            # Зелёная рамка
+            cv2.rectangle(display, (x, y), (x+w, y+h), (0, 255, 0), 2)
+            
+            # Текст "Face #1"
+            cv2.rectangle(display, (x, y-25), (x+w, y), (0, 255, 0), -1)
+            cv2.putText(display, f"Face #{i+1}", (x, y-5),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
         
-        # Название камеры
-        cv2.putText(display, f"Camera: {self.camera_name}", (10, 70),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
-        
-        # ID камеры
-        cv2.putText(display, f"ID: {self.camera_id}", (10, 110),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
-        
-        # Разрешение
-        height, width = frame.shape[:2]
-        cv2.putText(display, f"Res: {width}x{height}", (10, 150),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (150, 150, 150), 1)
+        # Счётчик сверху
+        cv2.putText(display, f"Faces: {len(faces)}", (10, 30),
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
         
         return display
-    
-    def _save_screenshot(self, frame):
-        """Сохранение скриншота."""
-        import os
-        from datetime import datetime
-        
-        filename = f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
-        filepath = os.path.join("data", "screenshots", filename)
-        
-        # Создаем папку если нет
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-        
-        cv2.imwrite(filepath, frame)
-        print(f"📸 Скриншот сохранён: {filepath}")
-    
-    def capture_photo(self, save_path=None):
-        """
-        Сделать одно фото и сохранить.
-        
-        Args:
-            save_path (str): Путь для сохранения (если None - автоимя)
-        
-        Returns:
-            str: Путь к сохранённому фото или None
-        """
-        frame = self.get_frame()
-        
-        if frame is None:
-            print("❌ Не удалось сделать фото")
-            return None
-        
-        # Генерируем имя файла если не указано
-        if save_path is None:
-            import os
-            from datetime import datetime
-            
-            os.makedirs("data/captures", exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            save_path = f"data/captures/capture_{timestamp}.jpg"
-        
-        # Сохраняем
-        success = cv2.imwrite(save_path, frame)
-        
-        if success:
-            print(f"📸 Фото сохранено: {save_path}")
-            return save_path
-        else:
-            print("❌ Ошибка сохранения фото")
-            return None
-    
-    def stop(self):
-        """
-        Остановка камеры.
-        """
-        self.is_running = False
-        
-        if self.camera is not None:
-            self.camera.release()
-            self.camera = None
-            print(f"⏹️ Камера остановлена: {self.camera_name}")
-    
-    def __del__(self):
-        """Деструктор - автоматически закрывает камеру при удалении объекта"""
-        self.stop()
 
 
-# =============================================================================
-# ФУНКЦИЯ ДЛЯ ТЕСТИРОВАНИЯ
-# =============================================================================
-
-def test_camera():
-    """
-    Тестирование камеры.
-    Запускается напрямую: python camera_manager.py
-    """
+def test_face_detector():
+    """Тестирование детектора"""
     import sys
+    from camera_manager import CameraManager
     
     print("\n" + "=" * 50)
-    print("🎥 SafeSchool - Тестирование камеры")
+    print("🔍 SafeSchool - Face Detector Test")
     print("=" * 50 + "\n")
     
-    # Создаём менеджер камеры
-    cam = CameraManager(camera_id="WEBCAM")
+    detector = FaceDetector()
+    cam = CameraManager("WEBCAM")
     
-    # Запускаем
     if not cam.start():
-        print("❌ Не удалось запустить камеру!")
-        print("\nВозможные причины:")
-        print("  1. Веб-камера отключена или занята другой программой")
-        print("  2. Нет прав доступа к камере")
-        print("  3. Камера не подключена (для ноутбуков проверь что она включена)")
+        print("❌ Камера не запустилась!")
         sys.exit(1)
     
-    print("\n✅ Камера работает! Что делать дальше:")
-    print("  • Нажми 'q' - закрыть окно")
-    print("  • Нажми 's' - сохранить скриншот")
-    print("  • Нажми 'Пробел' - пауза\n")
+    print("✅ Смотри в камеру! Ищи ЗЕЛЁНУЮ РАМКУ вокруг лица")
+    print("   Нажми Q для выхода\n")
     
-    # Показываем превью
-    cam.show_preview()
+    while True:
+        frame = cam.get_frame()
+        if frame is None:
+            continue
+        
+        faces = detector.detect(frame)
+        
+        if faces:
+            display = detector.draw_detections(frame, faces)
+        else:
+            display = frame.copy()
+            cv2.putText(display, "No face - look at camera!", (10, 50),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        
+        cv2.imshow('Face Detection', display)
+        
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
+            break
     
-    # Останавливаем
     cam.stop()
+    cv2.destroyAllWindows()
     
-    print("\n✅ Тестирование завершено!\n")
+    print(f"\n📊 Всего найдено лиц: {detector.detection_count}")
+    print("✅ Тест завершён!\n")
 
-
-# =============================================================================
-# ЗАПУСК ТЕСТА ПРИ ПРЯМОМ ВЫЗОВЕ
-# =============================================================================
 
 if __name__ == "__main__":
-    test_camera()
+    test_face_detector()
