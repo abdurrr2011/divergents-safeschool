@@ -91,27 +91,29 @@ class FaceDetector:
 
 
 def test_face_detector():
-    """Тестирование детектора"""
+    """Тестирование БЕЗ camera_manager (проще!)"""
     import sys
-    from camera_manager import CameraManager
+    import cv2
     
     print("\n" + "=" * 50)
     print("🔍 SafeSchool - Face Detector Test")
     print("=" * 50 + "\n")
     
     detector = FaceDetector()
-    cam = CameraManager("WEBCAM")
     
-    if not cam.start():
-        print("❌ Камера не запустилась!")
+    # Открываем камеру напрямую через OpenCV
+    cam = cv2.VideoCapture(0)  # 0 = веб-камера
+    
+    if not cam.isOpened():
+        print("❌ Не удалось открыть камеру!")
         sys.exit(1)
     
     print("✅ Смотри в камеру! Ищи ЗЕЛЁНУЮ РАМКУ вокруг лица")
     print("   Нажми Q для выхода\n")
     
     while True:
-        frame = cam.get_frame()
-        if frame is None:
+        ret, frame = cam.read()
+        if not ret:
             continue
         
         faces = detector.detect(frame)
@@ -129,7 +131,7 @@ def test_face_detector():
         if key == ord('q'):
             break
     
-    cam.stop()
+    cam.release()
     cv2.destroyAllWindows()
     
     print(f"\n📊 Всего найдено лиц: {detector.detection_count}")
