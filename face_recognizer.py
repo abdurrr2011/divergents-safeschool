@@ -1,300 +1,186 @@
 """
-SafeSchool - Face Recognizer Module
-=====================================
-Распознавание КТО это (по имени).
-Сравнивает лицо с базой данных учеников.
+SafeSchool - Face Recognizer Module (OpenCV Version)
+=====================================================
+Распознавание КТО это по имени.
+Использует OpenCV LBPH (не требует dlib!)
 """
 
 import os
-import pickle
 import cv2
-import face_recognition
 import numpy as np
-from datetime import datetime
+import glob
 
 
 class FaceRecognizer:
-    """Класс для распознавания лиц"""
+    """Класс для распознавания лиц через OpenCV"""
     
-    def __init__(self, encodings_file="data/face_encodings.pkl", 
-                 photos_dir="data/students_photos/"):
-        """
-        Инициализация распознавателя.
-        
-        Args:
-            encodings_file: Файл с сохранёнными отпечатками лиц
-            photos_dir: Папка с фотографиями учеников
-        """
-        self.encodings_file = encodings_file
+    def __init__(self, photos_dir="data/students_photos/"):
         self.photos_dir = photos_dir
-        self.known_encodings = []   # Список известных отпечатков
-        self.known_names = []        # Список имён файлов
-        self.known_student_ids = []  # ID учеников из БД
+        self.model = None
+        self.labels_dict = {}
         self.is_loaded = False
         
-        print("🧠 Face Recognizer инициализирован")
+        print("🧠 Face Recognizer инициализирован (OpenCV LBPH)")
     
-    def load_encodings_from_photos(self):
-        """
-        Загрузка фотографий и создание отпечатков лиц.
-        Вызывается один раз при старте.
-        
-        Берёт все .jpg/.png из папки students_photos/
-        Для каждого создаёт цифровой отпечаток (128 чисел)
-        """
+    def load_training_data(self):
+        """Загрузка фото и обучение модели"""
         print(f"\n📂 Загрузка фото из: {self.photos_dir}")
         
         if not os.path.exists(self.photos_dir):
-            print(f"⚠️  Папка не найдена: {self.photos_dir}")
-            print("   Добавь своё фото в data/students_photos/aydos.jpg")
+            print(f"⚠️  Папка не найдена!")
             return False
         
-        # Находим все фото
         photo_files = []
         for ext in ['*.jpg', '*.jpeg', '*.png']:
             photo_files.extend(glob.glob(os.path.join(self.photos_dir, ext)))
         
         if not photo_files:
-            print("⚠️  Фото не найдены! Положи .jpg в data/students_photos/")
+            print("⚠️  Фото не найдены!")
             return False
         
         print(f"   Найдено фото: {len(photo_files)}")
         
-        # Для каждого фото создаём отпечаток
+        faces = []
+        labels = []
+        label_id = 0
+        
         for photo_path in photo_files:
             try:
-                # Загружаем изображение
-                image = face_recognition.load_image_file(photo_path)
-                
-                # Находим лица на фото (должно быть 1 лицо!)
-                face_locations = face_recognition.face_locations(image)
-                
-                if len(face_locations) == 0:
-                    print(f"   ⚠️  Лицо не найдено на: {os.path.basename(photo_path)}")
+                image = cv2.imread(photo_path)
+                if image is None:
                     continue
                 
-                if len(face_locations) > 1:
-                    print(f"   ⚠️  Найдено несколько лиц на: {os.path.basename(photo_path)} (берём первое)")
+                gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
                 
-                # Создаём отпечаток лица
-                face_encoding = face_recognition.face_encodings(image, face_locations)[0]
+                face_cascade = cv2.CascadeClassifier(
+                    cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
+                )
+                faces_detected = face_cascade.detectMultiScale(
+                    gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30)
+                )
                 
-                # Сохраняем
-                self.known_encodings.append(face_encoding)
-                self.known_names.append(os.path.basename(photo_path))
+                if len(faces_detected) == 0:
+                    print(f"   ⚠️  Лицо не найдено: {os.path.basename(photo_path)}")
+                    continue
                 
-                print(f"   ✅ Загружен: {os.path.basename(photo_path)}")
+                x, y, w, h = faces_detected[0]
+                face_roi = gray[y:y+h, x:x+w]
+                face_resized = cv2.resize(face_roi, (100, 100))
+                
+                faces.append(face_resized)
+                labels.append(label_id)
+                
+                name = os.path.splitext(os.path.basename(photo_path))[0]
+                self.labels_dict[label_id] = name
+                
+                print(f"   ✅ Загружен: {name}")
+                label_id += 1
                 
             except Exception as e:
-                print(f"   ❌ Ошибка загрузки {os.path.basename(photo_path)}: {e}")
+                print(f"   ❌ Ошибка: {e}")
         
+        if len(faces) == 0:
+            print("❌ Не удалось загрузить лица!")
+            return False
+        
+        print("\n🎓 Обучение модели...")
+        self.model = cv2.face.LBPHFaceRecognizer_create(radius=1, neighbors=8, grid_x=8, grid_y=8, threshold=100.0)
+        self.model.train(faces, np.array(labels))
         self.is_loaded = True
         
-        # Сохраняем в кэш (файл)
-        self._save_encodings_cache()
-        
-        print(f"\n✅ Загружено лиц: {len(self.known_encodings)}\n")
+        print(f"✅ Модель обучена на {len(faces)} лицах!\n")
         return True
     
-    def _save_encodings_cache(self):
-        """Сохранить отпечатки в файл (чтобы не пересчитывать каждый раз)"""
-        try:
-            with open(self.encodings_file, 'wb') as f:
-                pickle.dump({
-                    'encodings': self.known_encodings,
-                    'names': self.known_names
-                }, f)
-            print(f"💾 Кэш сохранён: {self.encodings_file}")
-        except Exception as e:
-            print(f"⚠️  Не удалось сохранить кэш: {e}")
-    
-    def load_encodings_from_cache(self):
-        """Загрузить отпечатки из кэша (быстрее!)"""
-        if not os.path.exists(self.encodings_file):
-            print("⚠️  Кэш не найден, загружаем из фото...")
-            return self.load_encodings_from_photos()
-        
-        try:
-            with open(self.encodings_file, 'rb') as f:
-                data = pickle.load(f)
-            
-            self.known_encodings = data['encodings']
-            self.known_names = data['names']
-            self.is_loaded = True
-            
-            print(f"✅ Загружено из кэша: {len(self.known_encodings)} лиц")
-            return True
-            
-        except Exception as e:
-            print(f"❌ Ошибка чтения кэша: {e}, перезагружаем из фото...")
-            return self.load_encodings_from_photos()
-    
-    def recognize(self, face_image, tolerance=0.6):
-        """
-        Распознать КТО это.
-        
-        Args:
-            face_image: Изображение лица (обрезанное, RGB)
-            tolerance: Точность (0.6 = нормально, меньше = строже)
-        
-        Returns:
-            dict: {'name': имя_файла, 'confidence': уверенность} 
-                   или None если неизвестный
-        """
-        if not self.is_loaded or len(self.known_encodings) == 0:
+    def recognize(self, face_image):
+        """Распознать КТО это"""
+        if not self.is_loaded or self.model is None:
             return None
         
         try:
-            # Создаём отписк лица которое увидели
-            unknown_encoding = face_recognition.face_encodings(face_image)
+            face_resized = cv2.resize(face_image, (100, 100))
+            label_id, confidence = self.model.predict(face_resized)
             
-            if len(unknown_encoding) == 0:
-                return None
-            
-            unknown_encoding = unknown_encoding[0]
-            
-            # Сравниваем со всеми известными
-            matches = face_recognition.compare_faces(
-                self.known_encodings, 
-                unknown_encoding, 
-                tolerance=tolerance
-            )
-            
-            # Находим лучшее совпадение
-            face_distances = face_recognition.face_distance(self.known_encodings, unknown_encoding)
-            best_match_index = np.argmin(face_distances)
-            best_distance = face_distances[best_match_index]
-            
-            # Если совпало (distance < tolerance значит похоже)
-            if matches[best_match_index]:
-                confidence = 1 - best_distance  # 0-1, чем больше тем увереннее
-                
-                return {
-                    'name': self.known_names[best_match_index],  # "aydos.jpg"
-                    'confidence': confidence,
-                    'distance': best_distance
-                }
+            if confidence < 80:  # Порог (можно менять!)
+                name = self.labels_dict.get(label_id, "Неизвестный")
+                confidence_pct = max(0, (100 - confidence) / 100 * 100)
+                return {'name': name, 'confidence': confidence_pct / 100, 'raw_confidence': confidence}
             else:
-                return None  # Неизвестный
+                return None
                 
         except Exception as e:
-            print(f"❌ Ошибка распознавания: {e}")
+            print(f"❌ Ошибка: {e}")
             return None
     
     def get_student_name(self, recognition_result):
-        """
-        Получить читаемое имя из результата.
-        
-        Args:
-            recognition_result: результат метода recognize()
-        
-        Returns:
-            str: Имя файла или "Неизвестный"
-        """
+        """Получить читаемое имя"""
         if recognition_result is None:
-            return "Неизвестный"
-        
-        # Из "aydos.jpg" делаем "aydos"
-        name_with_ext = recognition_result['name']
-        name = os.path.splitext(name_with_ext)[0]
-        
-        # Уверенность в процентах
-        confidence_pct = recognition_result['confidence'] * 100
-        
-        return f"{name} ({confidence_pct:.0f}%)"
+            return "❓ Неизвестный"
+        name = recognition_result['name']
+        conf = recognition_result['confidence'] * 100
+        return f"{name} ({conf:.0f}%)"
 
 
 def test_face_recognizer():
-    """
-    Тестирование распознавания.
-    Должно узнать тебя по имени!
-    """
+    """Тестирование распознавания"""
     import sys
-    import cv2
     
     print("\n" + "=" * 60)
-    print("🧠 SafeSchool - Face Recognizer Test")
+    print("🧠 SafeSchool - Face Recognizer Test (OpenCV)")
     print("=" * 60 + "\n")
     
-    # 1. Инициализация
     recognizer = FaceRecognizer()
     
-    # 2. Загрузка базы (твои фото!)
-    print("📸 Шаг 1: Загрузка базы учеников...\n")
-    if not recognizer.load_encodings_from_photos():
-        print("\n❌ ОШИБКА: Нет фото в data/students_photos/")
-        print("   Сделай:")
-        print("   1. Сфоткай себя анфас")
-        print("   2. Назови aydos.jpg")
-        print("   3. Положи в data/students_photos/")
-        print("\n   Попробуй снова!")
+    print("📸 Шаг 1: Загрузка базы...\n")
+    if not recognizer.load_training_data():
+        print("\n❌ Ошибка: Нет фото!")
+        print("   Положи: data/students_photos/Abdu.jpg")
         return
     
-    # 3. Открываем камеру
-    print("📹 Шаг 2: Запуск камеры...\n")
+    print("📹 Шаг 2: Камера...\n")
     cam = cv2.VideoCapture(0)
     
     if not cam.isOpened():
-        print("❌ Камера не открылась!")
+        print("❌ Камера!")
         return
     
-    print("✅ Смотри в камеру!")
-    print("   Программа попытается узнать тебя...")
-    print("   Нажми Q для выхода\n")
+    print("✅ Смотри в камеру! Нажми Q для выхода\n")
+    
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
     
     while True:
         ret, frame = cam.read()
         if not ret:
             continue
         
-        # Конвертируем в RGB (face_recognition хочет RGB!)
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
         
-        # Находим лицо
-        face_locations = face_recognition.face_locations(rgb_frame)
-        
-        # Рисуем
         display = frame.copy()
         
-        if len(face_locations) > 0:
-            top, right, bottom, left = face_locations[0]
-            
-            # Вырезаем лицо
-            face_image = rgb_frame[top:bottom, left:right]
-            
-            # Распознаём!
-            result = recognizer.recognize(face_image)
+        if len(faces) > 0:
+            x, y, w, h = faces[0]
+            face_roi = gray[y:y+h, x:x+w]
+            result = recognizer.recognize(face_roi)
             
             if result:
                 name = recognizer.get_student_name(result)
-                color = (0, 255, 0)  # Зелёный = узнал!
+                color = (0, 255, 0)
                 label = f"✅ {name}"
                 
-                # Рамка
-                cv2.rectangle(display, (left, top), (right, bottom), color, 3)
-                
-                # Подложка под текст
-                cv2.rectangle(display, (left, bottom), (right, bottom+30), color, -1)
-                
-                # Текст
-                cv2.putText(display, label, (left+5, bottom+22),
-                           cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-                
-                # В консоль тоже
+                cv2.rectangle(display, (x, y), (x+w, y+h), color, 3)
+                cv2.rectangle(display, (x, y+h), (x+w, y+h+30), color, -1)
+                cv2.putText(display, label, (x+5, y+h+22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,255), 2)
                 print(f"🎉 Распознан: {name}")
             else:
-                color = (0, 165, 255)  # Оранжевый = не знает
+                color = (0, 165, 255)
                 label = "❓ Неизвестный"
-                
-                cv2.rectangle(display, (left, top), (right, bottom), color, 2)
-                cv2.rectangle(display, (left, bottom), (right, bottom+25), color, -1)
-                cv2.putText(display, label, (left+5, bottom+18),
-                           cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                cv2.rectangle(display, (x, y), (x+w, y+h), color, 2)
+                cv2.rectangle(display, (x, y+h), (x+w, y+h+25), color, -1)
+                cv2.putText(display, label, (x+5, y+h+18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 2)
         else:
-            cv2.putText(display, "No face detected", (10, 30),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+            cv2.putText(display, "No face", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,0,255), 2)
         
-        cv2.imshow('Face Recognition Test', display)
+        cv2.imshow('Recognition', display)
         
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
@@ -302,7 +188,6 @@ def test_face_recognizer():
     
     cam.release()
     cv2.destroyAllWindows()
-    
     print("\n✅ Тест завершён!\n")
 
 
