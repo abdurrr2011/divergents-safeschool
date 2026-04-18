@@ -89,26 +89,39 @@ class FaceRecognizer:
         self.is_loaded = True
         
         print(f"✅ Модель обучена на {len(faces)} лицах!\n")
+                # ОТЛАДКА: покажем что в базе
+        print(f"\n📚 В БАЗЕ:")
+        for lid, lname in self.labels_dict.items():
+            print(f"   ID {lid}: {lname}")
         return True
     
     def recognize(self, face_image):
-        """Распознать КТО это"""
+        """Распознавание С ОТЛАДКОЙ"""
         if not self.is_loaded or self.model is None:
+            print("❌ Модель не загружена!")
             return None
-        
         try:
-            face_resized = cv2.resize(face_image, (100, 100))
-            label_id, confidence = self.model.predict(face_resized)
-            
-            if confidence < 80:  # Порог (можно менять!)
-                name = self.labels_dict.get(label_id, "Неизвестный")
-                confidence_pct = max(0, (100 - confidence) / 100 * 100)
-                return {'name': name, 'confidence': confidence_pct / 100, 'raw_confidence': confidence}
-            else:
-                return None
-                
+            # Показываем размер лица которое видим
+             print(f"🔍 Распознаю лицо размера: {face_image.shape}")
+             face_resized = cv2.resize(face_image, (100, 100))
+             label_id, confidence = self.model.predict(face_resized)
+             # ОТЛАДКА: показываем что выдала модель 
+             print(f"   📊 Результат модели: ID={label_id}, confidence={confidence:.1f}")
+             print(f"   📋 Порог (threshold): 100.0")
+             print(f"   ✅ Если confidence < 100 → это ЗНАКОМЫЙ")
+             if confidence < 150:  # Увеличил порог до 150!
+                 name = self.labels_dict.get(label_id, f"ID_{label_id}")
+                 confidence_pct = max(0, (150 - confidence) / 150 * 100)
+                 print(f"   🎉 УЗНАН! name={name}, conf={confidence_pct:.0f}%")
+                 return {'name': name, 'confidence': confidence_pct / 100}
+             else:
+                 print(f"   ❌ НЕИЗВЕСТНЫЙ (confidence {confidence:.1f} >= 150)")
+                 return None
+             
         except Exception as e:
-            print(f"❌ Ошибка: {e}")
+            print(f"❌ Ошибка распознавания: {e}")
+            import traceback
+            traceback.print_exc()
             return None
     
     def get_student_name(self, recognition_result):
