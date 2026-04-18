@@ -84,7 +84,7 @@ class FaceRecognizer:
             return False
         
         print("\n🎓 Обучение модели...")
-        self.model = cv2.face.LBPHFaceRecognizer_create(radius=1, neighbors=8, grid_x=8, grid_y=8, threshold=100.0)
+        self.model = cv2.face.LBPHFaceRecognizer_create(radius=1, neighbors=8, grid_x=8, grid_y=8, threshold=200.0)
         self.model.train(faces, np.array(labels))
         self.is_loaded = True
         
@@ -114,10 +114,10 @@ class FaceRecognizer:
     def get_student_name(self, recognition_result):
         """Получить читаемое имя"""
         if recognition_result is None:
-            return "❓ Неизвестный"
+            return "UNKNOWN"  # Было "❓ Неизвестный"
         name = recognition_result['name']
         conf = recognition_result['confidence'] * 100
-        return f"{name} ({conf:.0f}%)"
+        return f"{name} ({conf:.0f}%)"  # Без эмодзи и кириллицы!
 
 
 def test_face_recognizer():
@@ -165,7 +165,7 @@ def test_face_recognizer():
             if result:
                 name = recognizer.get_student_name(result)
                 color = (0, 255, 0)
-                label = f"✅ {name}"
+                label = f"RECOGNIZED: {name}"
                 
                 cv2.rectangle(display, (x, y), (x+w, y+h), color, 3)
                 cv2.rectangle(display, (x, y+h), (x+w, y+h+30), color, -1)
@@ -173,7 +173,7 @@ def test_face_recognizer():
                 print(f"🎉 Распознан: {name}")
             else:
                 color = (0, 165, 255)
-                label = "❓ Неизвестный"
+                label = "UNKNOWN"
                 cv2.rectangle(display, (x, y), (x+w, y+h), color, 2)
                 cv2.rectangle(display, (x, y+h), (x+w, y+h+25), color, -1)
                 cv2.putText(display, label, (x+5, y+h+18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 2)
