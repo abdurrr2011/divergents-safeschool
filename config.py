@@ -49,11 +49,17 @@ TELEGRAM = {
 # =============================================================================
 
 FACE_RECOGNITION = {
-    "model": "hog",                       # 'hog' = быстро (для слабых ПК)
-                                          # 'cnn' = точно (нужен мощный GPU)
-    "tolerance": 0.6,                     # Точность (0.6 = нормально)
-    "students_photos_dir": "data/students_photos/",  # Папка с фото учеников
-    "encodings_file": "data/face_encodings.pkl"       # Файл с отпечатками лиц
+    # Модели InsightFace (готовые bundles)
+    "detection_model": "buffalo_l",      # Детекция лиц (точная)
+    "recognition_model": "buffalo_l",    # Распознавание (arcface)
+    
+    # Пороги уверенности
+    "det_thresh": 0.5,                   # Мин уверенность для детекции
+    "recog_thresh": 0.4,                 # Мин сходство для распознавания
+    
+    # Папки
+    "students_photos_dir": "data/students_photos/",
+    "models_dir": "models/",            # ← НОВАЯ: папка для моделей IF
 }
 
 # =============================================================================
