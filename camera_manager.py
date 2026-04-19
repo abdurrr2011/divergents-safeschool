@@ -362,8 +362,8 @@ def test_camera():
     # Создаём менеджер камеры (0 = встроенная камера MacBook)
     cam = CameraManager(
         source=0,           # Встроенная камера
-        width=1280,         # HD разрешение
-        height=720,
+        width=640,         # HD разрешение
+        height=480,
         mirror=True         # Зеркально (как селфи)
     )
     

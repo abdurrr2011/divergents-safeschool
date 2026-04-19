@@ -454,8 +454,17 @@ def test_face_recognizer():
     print("   КРАСНЫЙ = Неизвестный")
     print("   Нажми Q для выхода\n")
     
+    skip = 0
+    import time 
+    fps_time = 0
+    fps_count = 0
     while True:
         ret, frame = cam.read()
+        fps_count += 1
+        if time.time() - fps_time >= 1.0:
+            print(f"\rFPS: {fps_count}", end='')
+            fps_count = 0
+            fps_time = time.time()
         if not ret:
             continue
         
@@ -467,6 +476,9 @@ def test_face_recognizer():
         display = frame.copy()
         
         if len(faces) > 0:
+            skip += 1
+            if skip % 5 != 0:
+                continue
             face = faces[0]
             bbox = face.bbox.astype(int)
             x1, y1, x2, y2 = bbox
