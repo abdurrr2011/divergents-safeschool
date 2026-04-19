@@ -1,140 +1,423 @@
 """
-SafeSchool - Face Detector Module
+SafeSchool - Camera Manager Module
 ===================================
-Детекция (поиск) лиц на кадрах с камеры.
+Управление камерами.
+Для MVP: работа с веб-камерой MacBook.
+Потом легко заменить на IP-камеру (RTSP).
 """
 
 import cv2
 import time
+import threading
 
 
-class FaceDetector:
-    """Класс для детекции лиц"""
+class CameraManager:
+    """
+    Класс для работы с камерами.
     
-    def __init__(self):
-        # Загружаем классификатор лиц (встроен в OpenCV)
-        self.face_cascade = cv2.CascadeClassifier(
-            cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
-        )
+    Использование:
+        cam = CameraManager(source=0)  # 0 = встроенная камера
+        cam.start()
         
-        # Параметры
-        self.scale_factor = 1.1
-        self.min_neighbors = 5
-        self.min_size = (30, 30)
+        while True:
+            frame = cam.get_frame()
+            if frame:
+                # ... обрабатываем кадр ...
+            
+            if cv2.waitKey(1) == ord('q'):
+                break
+        
+        cam.stop()
+    """
+    
+    def __init__(self, source=0, width=1280, height=720, mirror=True):
+        """
+        Инициализация камеры.
+        
+        Args:
+            source (int/str): 
+                - 0 = встроенная камера (MacBook)
+                - 1 = внешняя webcam
+                - "rtsp://..." = IP камера (для продакшена)
+            width (int): Ширина кадра (1280 HD)
+            height (int): Высота кадра (720 HD)
+            mirror (bool): Зеркалить как селфи? (True = да)
+        """
+        self.source = source
+        self.width = width
+        self.height = height
+        self.mirror = mirror
+        
+        # Объект камеры OpenCV
+        self.camera = None
+        
+        # Флаги состояния
+        self.is_running = False
+        self.is_started = False
         
         # Статистика
-        self.detection_count = 0
+        self.frame_count = 0
+        self.fps = 0.0
+        self.last_fps_time = time.time()
+        self.fps_frame_count = 0
         
-        print("🔍 Face Detector инициализирован")
+        # Поток для чтения (опционально, для плавности)
+        self.read_thread = None
+        self.current_frame = None
+        self.use_threading = False
+        
+        print(f"📷 Camera Manager создан: source={source}, {width}x{height}")
     
-    def detect(self, frame):
-        """Найти все лица на кадре"""
-        if frame is None:
-            return []
+    def start(self):
+        """
+        Запуск камеры.
         
-        # Конвертируем в Ч/Б (Haar Cascade требует)
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        Returns:
+            bool: True если камера запустилась, False если ошибка
+        """
+        if self.is_started:
+            print("⚠️ Камера уже запущена!")
+            return True
         
-        # Ищем лица!
-        faces = self.face_cascade.detectMultiScale(
-            gray,
-            scaleFactor=self.scale_factor,
-            minNeighbors=self.min_neighbors,
-            minSize=self.min_size
-        )
-        
-        if len(faces) > 0:
-            self.detection_count += len(faces)
-        
-        return [(int(x), int(y), int(w), int(h)) for (x, y, w, h) in faces]
-    
-    def detect_single_face(self, frame):
-        """Найти ОДНО самое большое лицо"""
-        faces = self.detect(frame)
-        if not faces:
-            return None
-        return max(faces, key=lambda f: f[2] * f[3])
-    
-    def get_face_image(self, frame, face_location):
-        """Вырезать только лицо из кадра"""
-        if face_location is None:
-            return None
-        
-        x, y, w, h = face_location
-        padding = int(w * 0.1)
-        
-        x1 = max(0, x - padding)
-        y1 = max(0, y - padding)
-        x2 = min(frame.shape[1], x + w + padding)
-        y2 = min(frame.shape[0], y + h + padding)
-        
-        return frame[y1:y2, x1:x2]
-    
-    def draw_detections(self, frame, faces):
-        """Нарисовать рамки вокруг лиц"""
-        display = frame.copy()
-        
-        for i, (x, y, w, h) in enumerate(faces):
-            # Зелёная рамка
-            cv2.rectangle(display, (x, y), (x+w, y+h), (0, 255, 0), 2)
+        try:
+            # Открываем камеру
+            self.camera = cv2.VideoCapture(self.source)
             
-            # Текст "Face #1"
-            cv2.rectangle(display, (x, y-25), (x+w, y), (0, 255, 0), -1)
-            cv2.putText(display, f"Face #{i+1}", (x, y-5),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            if not self.camera.isOpened():
+                raise Exception("Не удалось открыть камеру!")
+            
+            # Настраиваем разрешение
+            self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            
+            # Проверяем реальное разрешение
+            actual_width = int(self.camera.get(cv2.CAP_PROP_FRAME_WIDTH))
+            actual_height = int(self.camera.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            
+            self.is_running = True
+            self.is_started = True
+            
+            # Сбрасываем счётчики
+            self.frame_count = 0
+            self.last_fps_time = time.time()
+            self.fps_frame_count = 0
+            
+            print(f"✅ Камера запущена!")
+            print(f"   Разрешение: {actual_width}x{actual_height}")
+            print(f"   Зеркалирование: {'ВКЛ' if self.mirror else 'ВЫКЛ'}")
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Ошибка запуска камеры: {e}")
+            self.is_running = False
+            self.is_started = False
+            return False
+    
+    def get_frame(self):
+        """
+        Получить один кадр с камеры.
         
-        # Счётчик сверху
-        cv2.putText(display, f"Faces: {len(faces)}", (10, 30),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        Returns:
+            numpy.ndarray: Кадр (изображение BGR) или None если ошибка
+        """
+        if not self.is_running or self.camera is None:
+            return None
+        
+        try:
+            # Читаем кадр
+            ret, frame = self.camera.read()
+            
+            if not ret or frame is None:
+                return None
+            
+            # Считаем статистику
+            self.frame_count += 1
+            self.fps_frame_count += 1
+            
+            # Обновляем FPS каждую секунду
+            current_time = time.time()
+            elapsed = current_time - self.last_fps_time
+            
+            if elapsed >= 1.0:
+                self.fps = self.fps_frame_count / elapsed
+                self.fps_frame_count = 0
+                self.last_fps_time = current_time
+            
+            # Зеркалируем если нужно (селфи-режим)
+            if self.mirror:
+                frame = cv2.flip(frame, 1)
+            
+            return frame
+            
+        except Exception as e:
+            print(f"❌ Ошибка чтения кадра: {e}")
+            return None
+    
+    def get_frame_with_info(self):
+        """
+        Получить кадр с наложенной информацией (FPS, счётчик).
+        Удобно для отладки!
+        
+        Returns:
+            tuple: (frame, info_dict) или (None, None)
+        """
+        frame = self.get_frame()
+        
+        if frame is None:
+            return None, None
+        
+        # Информация о кадре
+        info = {
+            'frame_number': self.frame_count,
+            'fps': round(self.fps, 1),
+            'resolution': (self.width, self.height),
+            'timestamp': time.time()
+        }
+        
+        return frame, info
+    
+    def draw_info(self, frame, show_fps=True, show_counter=True):
+        """
+        Нарисовать информацию на кадре (FPS и т.д.).
+        
+        Args:
+            frame: Кадр
+            show_fps: Показать FPS?
+            show_counter: Показать счётчик кадров?
+        
+        Returns:
+            frame: Кадр с нарисованной информацией
+        """
+        display = frame.copy()
+        h, w = display.shape[:2]
+        
+        # Тёмная полоска сверху
+        cv2.rectangle(display, (0, 0), (w, 40), (0, 0, 0), -1)
+        
+        # Текст информации
+        y_pos = 28
+        x_pos = 10
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.6
+        color = (0, 255, 0)  # Зелёный
+        
+        texts = []
+        
+        if show_fps:
+            texts.append(f"FPS: {self.fps:.1f}")
+        
+        if show_counter:
+            texts.append(f"Frame: {self.frame_count}")
+        
+        # Рисуем тексты
+        for i, text in enumerate(texts):
+            cv2.putText(display, text, (x_pos + i * 150, y_pos),
+                       font, font_scale, color, 2)
         
         return display
+    
+    def stop(self):
+        """
+        Остановка камеры.
+        Освобождает ресурсы!
+        """
+        if not self.is_started:
+            return
+        
+        self.is_running = False
+        
+        if self.camera is not None:
+            self.camera.release()
+            self.camera = None
+        
+        self.is_started = False
+        
+        print(f"\n📷 Камера остановлена")
+        print(f"   Всего кадров обработано: {self.frame_count}")
+        print(f"   Средний FPS: {self.fps:.1f}\n")
+    
+    def take_screenshot(self, save_path="screenshots/", filename=None):
+        """
+        Сделать скриншот текущего кадра.
+        
+        Args:
+            save_path (str): Папка для сохранения
+            filename (str): Имя файла (auto если None)
+        
+        Returns:
+            str: Путь к сохранённому файлу или None
+        """
+        import os
+        
+        frame = self.get_frame()
+        if frame is None:
+            print("❌ Не удалось сделать скриншот")
+            return None
+        
+        # Создаём папку если нет
+        os.makedirs(save_path, exist_ok=True)
+        
+        # Генерируем имя файла
+        if filename is None:
+            timestamp = time.strftime("%Y%m%d_%H%M%S")
+            filename = f"screenshot_{timestamp}.jpg"
+        
+        full_path = os.path.join(save_path, filename)
+        
+        # Сохраняем
+        cv2.imwrite(full_path, frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        
+        print(f"📸 Скриншот сохранён: {full_path}")
+        return full_path
+    
+    def record_video(self, duration_seconds=5, output_path="recordings/", 
+                     filename=None):
+        """
+        Записать короткое видео (например, при нарушении).
+        
+        Args:
+            duration_seconds (int): Длительность записи (секунды)
+            output_path (str): Папка для сохранения
+            filename (str): Имя файла
+        
+        Returns:
+            str: Путь к видеофайлу или None
+        """
+        import os
+        
+        if not self.is_running:
+            print("❌ Камера не запущена!")
+            return None
+        
+        # Создаём папку
+        os.makedirs(output_path, exist_ok=True)
+        
+        # Имя файла
+        if filename is None:
+            timestamp = time.strftime("%Y%m%d_%H%M%S")
+            filename = f"clip_{timestamp}.avi"
+        
+        full_path = os.path.join(output_path, filename)
+        
+        # Настройки видео
+        fourcc = cv2.VideoWriter_fourcc(*'XVID')
+        out = cv2.VideoWriter(full_path, fourcc, 20.0, (self.width, self.height))
+        
+        print(f"🎥 Запись видео: {duration_seconds} сек...")
+        
+        start_time = time.time()
+        
+        try:
+            while (time.time() - start_time) < duration_seconds:
+                frame = self.get_frame()
+                if frame is not None:
+                    out.write(frame)
+                
+                # Небольшая задержка
+                time.sleep(0.03)  # ~30 FPS
+                
+        finally:
+            out.release()
+        
+        print(f"✅ Видео сохранено: {full_path}")
+        return full_path
+    
+    def get_info(self):
+        """
+        Получить информацию о камере.
+        
+        Returns:
+            dict: Информация
+        """
+        return {
+            'source': self.source,
+            'resolution': (self.width, self.height),
+            'is_running': self.is_running,
+            'mirror': self.mirror,
+            'total_frames': self.frame_count,
+            'current_fps': round(self.fps, 2)
+        }
+    
+    def __del__(self):
+        """Деструктор — автоматически останавливает камеру"""
+        self.stop()
 
 
-def test_face_detector():
-    """Тестирование детектора"""
+# =============================================================================
+# ФУНКЦИЯ ТЕСТИРОВАНИЯ
+# =============================================================================
+
+def test_camera():
+    """
+    Тестирование камеры.
+    Запуск: python camera_manager.py
+    """
     import sys
-    from camera_manager import CameraManager
     
     print("\n" + "=" * 50)
-    print("🔍 SafeSchool - Face Detector Test")
+    print("📷 SafeSchool - Тестирование камеры")
     print("=" * 50 + "\n")
     
-    detector = FaceDetector()
-    cam = CameraManager("WEBCAM")
+    # Создаём менеджер камеры (0 = встроенная камера MacBook)
+    cam = CameraManager(
+        source=0,           # Встроенная камера
+        width=1280,         # HD разрешение
+        height=720,
+        mirror=True         # Зеркально (как селфи)
+    )
     
+    # Запускаем
     if not cam.start():
-        print("❌ Камера не запустилась!")
+        print("❌ Не удалось запустить камеру!")
         sys.exit(1)
     
-    print("✅ Смотри в камеру! Ищи ЗЕЛЁНУЮ РАМКУ вокруг лица")
-    print("   Нажми Q для выхода\n")
+    print("\n✅ Камера работает! Смотри в окно.")
+    print("   Нажми Q для выхода")
+    print("   Нажми S для скриншота\n")
     
     while True:
-        frame = cam.get_frame()
+        # Получаем кадр с инфо
+        frame, info = cam.get_frame_with_info()
+        
         if frame is None:
             continue
         
-        faces = detector.detect(frame)
+        # Рисуем FPS и счётчик
+        display = cam.draw_info(frame, show_fps=True, show_counter=True)
         
-        if faces:
-            display = detector.draw_detections(frame, faces)
-        else:
-            display = frame.copy()
-            cv2.putText(display, "No face - look at camera!", (10, 50),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        # Показываем окно
+        cv2.imshow('📷 SafeSchool Camera Test', display)
         
-        cv2.imshow('Face Detection', display)
-        
+        # Клавиши
         key = cv2.waitKey(1) & 0xFF
-        if key == ord('q'):
+        
+        if key == ord('q') or key == ord('Q'):
+            print("\n👋 Выход по нажатию Q")
             break
+        
+        elif key == ord('s') or key == ord('S'):
+            cam.take_screenshot()
+        
+        elif key == ord('f') or key == ord('F'):
+            # Полный экран
+            pass  # TODO: fullscreen mode
     
+    # Останавливаем
     cam.stop()
     cv2.destroyAllWindows()
     
-    print(f"\n📊 Всего найдено лиц: {detector.detection_count}")
-    print("✅ Тест завершён!\n")
+    # Итоговая статистика
+    info = cam.get_info()
+    print("\n📊 Статистика сеанса:")
+    print(f"   Всего кадров: {info['total_frames']}")
+    print(f"   Средний FPS: {info['current_fps']}")
+    print("\n✅ Тест завершён!\n")
 
+
+# =============================================================================
+# ЗАПУСК
+# =============================================================================
 
 if __name__ == "__main__":
-    test_face_detector()
+    test_camera()
