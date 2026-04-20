@@ -1,213 +1,456 @@
 """
-SafeSchool - Zone Checker (FINAL v5)
-=====================================
-4 сценария. Чётко и просто.
+SafeSchool - Zone Checker
+===========================
+Одна камера снимает ДВА прохода.
+Определяет через КАКОЙ проход прошёл человек (Проход 1 или Проход 2).
 
 Автор: Абдурахман
-Школа: Divergents Leadership School
+
+Логика:
+    Кадр делится горизонтальной линией на две зоны:
+        - ВЫШЕ линии = Проход 1 (Главный проход)
+        - НИЖЕ линии = Проход 2 (Второй проход)
+
+    При обнаружении лица/движения:
+    1. Определяем Y-координату лица/движения
+    2. Сравниваем с линией разделения
+    3. Если выше = Проход 1, ниже = Проход 2
 """
 
 import time
 from datetime import datetime
 
+import cv2
+import numpy as np
+
 
 class ZoneChecker:
-    
-    def __init__(self):
-        self.cooldowns = {}
-        self.permissions_today = {}
-        print("✅ ZoneChecker готов")
-    
-    # ===== РАЗРЕШЕНИЯ =====
-    
-    def add_permission(self, name, cls, teacher="Учитель"):
-        """Учитель разрешил выход"""
-        self.permissions_today[name] = {
-            "class": cls,
-            "teacher": teacher,
-            "time": datetime.now().strftime("%H:%M")
-        }
-    
-    def remove_permission(self, name):
-        if name in self.permissions_today:
-            del self.permissions_today[name]
-    
-    def get_pending(self):
-        """Кто ещё не вышел (с разрешением)"""
-        return [
-            {"name": n, "class": i["class"], "teacher": i["teacher"]}
-            for n, i in self.permissions_today.items()
-        ]
-    
-    # ===== ГЛАВНАЯ ФУНКЦИЯ =====
-    
-    def check_exit(self,
-                   student_name="Unknown",
-                   student_class=None,
-                   face_seen=False):
+    """
+    Определяет через какой проход прошёл человек.
+
+    Одна камера → кадр делится на 2 зоны по Y-координате.
+    """
+
+    def __init__(self, passages_config=None, cooldowns_config=None):
         """
-        Проверка выхода. Возвращает решение для охранника.
-        
         Args:
-            student_name: Имя ("Unknown" если не распознал)
-            student_class: Класс ("8Б")
-            face_seen: True/False увидела ли камера лицо
-        
+            passages_config: Словарь из config.PASSAGES.
+                {
+                    "passage_1": {"name": "...", "line_y_percent": 50, ...},
+                    "passage_2": {"name": "...", "line_y_percent": 50, ...},
+                }
+            cooldowns_config: Словарь из config.COOLDOWNS.
+                {"student_seconds": 30, "unknown_seconds": 15}
+        """
+        # Настройки проходов
+        self.passage_1 = (passages_config or {}).get("passage_1", {})
+        self.passage_2 = (passages_config or {}).get("passage_2", {})
+
+        self.passage_1_name = self.passage_1.get("name", "Главный проход")
+        self.passage_2_name = self.passage_2.get("name", "Второй проход")
+
+        # Линия разделения (в % от высоты кадра)
+        self.line_y_percent = self.passage_1.get("line_y_percent", 50)
+
+        # Кулдауны
+        cooldowns = cooldowns_config or {}
+        self.student_cooldown = cooldowns.get("student_seconds", 30)
+        self.unknown_cooldown = cooldowns.get("unknown_seconds", 15)
+        self.cooldowns = {}
+
+        # Предыдущий кадр для детекции движения
+        self.prev_frame_gray = None
+
+        print(f"[OK] ZoneChecker готов ({self.passage_1_name} + {self.passage_2_name})")
+
+    # =========================================================================
+    # ОПРЕДЕЛЕНИЕ ПРОХОДА
+    # =========================================================================
+
+    def detect_passage(self, face_bbox=None, motion_center=None, frame_height=720):
+        """
+        Определить через какой проход прошёл человек.
+
+        Приоритет: face_bbox (точнее) > motion_center.
+
+        Args:
+            face_bbox: Рамка лица [x1, y1, x2, y2] или None.
+            motion_center: Центр движения (x, y) или None.
+            frame_height: Высота кадра в пикселях.
+
         Returns:
-            dict: {alert, level, message, ...}
+            Словарь:
+                - passage_id: "passage_1" или "passage_2"
+                - passage_name: Название прохода
+                - center_y: Y-координата (пиксели)
+                - method: "face" или "motion"
+        """
+        center_y = None
+        method = None
+
+        # Приоритет: лицо (точнее чем движение)
+        if face_bbox is not None:
+            x1, y1, x2, y2 = face_bbox
+            center_y = (y1 + y2) / 2
+            method = "face"
+
+        elif motion_center is not None:
+            center_y = motion_center[1]
+            method = "motion"
+
+        if center_y is None:
+            return {
+                "passage_id": None,
+                "passage_name": "Неизвестно",
+                "center_y": None,
+                "method": None,
+            }
+
+        # Линия разделения в пикселях
+        line_y = frame_height * (self.line_y_percent / 100.0)
+
+        # ВЫШЕ линии = Проход 1, НИЖЕ = Проход 2
+        if center_y < line_y:
+            passage_id = "passage_1"
+            passage_name = self.passage_1_name
+        else:
+            passage_id = "passage_2"
+            passage_name = self.passage_2_name
+
+        return {
+            "passage_id": passage_id,
+            "passage_name": passage_name,
+            "center_y": center_y,
+            "method": method,
+        }
+
+    # =========================================================================
+    # ГЛАВНАЯ ФУНКЦИЯ
+    # =========================================================================
+
+    def check(self, frame=None, face_result=None, face_bbox=None,
+              camera_id="main"):
+        """
+        Главная функция проверки.
+
+        Args:
+            frame: Кадр с камеры (numpy.ndarray, BGR).
+            face_result: Словарь от FaceRecognizer:
+                {"name": str, "confidence": float, "is_known": bool}
+            face_bbox: Рамка лица [x1, y1, x2, y2] или None.
+            camera_id: Идентификатор камеры.
+
+        Returns:
+            Словарь:
+                {
+                    "alert": bool,
+                    "level": str,       # "INFO" или "WARNING"
+                    "passage_id": str,  # "passage_1" или "passage_2"
+                    "passage_name": str,# "Главный проход" или "Второй проход"
+                    "message": str,
+                    "reason": str,
+                    "photo": bool,
+                }
         """
         now = datetime.now().strftime("%H:%M:%S")
-        
-        # ========================================
-        # СЦЕНАРИЙ 1 И 2: Лицо ВИДНО
-        # ========================================
-        if face_seen:
-            
-            # Есть разрешение?
-            if student_name in self.permissions_today:
-                perm = self.permissions_today[student_name]
-                self.remove_permission(student_name)
-                
+        frame_height = frame.shape[0] if frame is not None else 720
+
+        # ===== СЦЕНАРИЙ 1: ЛИЦО РАСПОЗНАНО (ученик) =====
+        if face_result and face_result.get("is_known"):
+            name = face_result["name"]
+
+            # Кулдаун
+            cooldown_key = f"{name}"
+            if self._is_on_cooldown(cooldown_key):
+                return {"alert": False, "reason": "COOLDOWN"}
+
+            # Определяем проход по позиции лица
+            passage = self.detect_passage(
+                face_bbox=face_bbox,
+                frame_height=frame_height,
+            )
+
+            self._set_cooldown(cooldown_key, self.student_cooldown)
+
+            return {
+                "alert": True,
+                "level": "INFO",
+                "passage_id": passage["passage_id"],
+                "passage_name": passage["passage_name"],
+                "photo": True,
+                "message": (
+                    f"Ученик: {name}\n"
+                    f"Проход: {passage['passage_name']}\n"
+                    f"Время: {now}"
+                ),
+                "reason": "STUDENT_RECOGNIZED",
+            }
+
+        # ===== СЦЕНАРИЙ 2: ЛИЦО НЕ РАСПОЗНАНО или ЛИЦА НЕТ =====
+        if frame is not None:
+            motion = self._detect_motion(frame)
+
+            if motion["detected"]:
+                # Кулдаун для неизвестных
+                if self._is_on_cooldown("unknown"):
+                    return {"alert": False, "reason": "COOLDOWN"}
+
+                # Определяем проход по позиции движения
+                passage = self.detect_passage(
+                    motion_center=motion["center"],
+                    frame_height=frame_height,
+                )
+
+                self._set_cooldown("unknown", self.unknown_cooldown)
+
                 return {
-                    'alert': True,
-                    'level': 'INFO',
-                    'sound': False,
-                    'photo': True,
-                    'message': (
-                        f"✅ {student_name} ({student_class})\n"
-                        f"Вышел с территории\n"
-                        f"✅ Отпросился у {perm['teacher']}\n"
-                        f"🕐 {now}"
+                    "alert": True,
+                    "level": "WARNING",
+                    "passage_id": passage["passage_id"],
+                    "passage_name": passage["passage_name"],
+                    "photo": True,
+                    "message": (
+                        f"Кто-то прошёл!\n"
+                        f"Лицо НЕ распознано\n"
+                        f"Проход: {passage['passage_name']}\n"
+                        f"Движение: {motion['amount']:.0f}%\n"
+                        f"Время: {now}\n"
+                        f"Охранник: проверить!"
                     ),
-                    'reason': 'OK_WITH_PERM'
+                    "reason": "UNKNOWN_PERSON",
                 }
-            
+
+            return {"alert": False, "reason": "NO_MOTION"}
+
+        return {"alert": False, "reason": "NO_DATA"}
+
+    # =========================================================================
+    # ДЕТЕКЦИЯ ДВИЖЕНИЯ
+    # =========================================================================
+
+    def _detect_motion(self, frame):
+        """
+        Детекция движения через сравнение кадров.
+
+        Returns:
+            {
+                "detected": bool,
+                "amount": float (0-100),
+                "center": (cx, cy) or None,
+            }
+        """
+        result = {"detected": False, "amount": 0.0, "center": None}
+
+        if frame is None:
+            return result
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.GaussianBlur(gray, (21, 21), 0)
+
+        if self.prev_frame_gray is None:
+            self.prev_frame_gray = gray
+            return result
+
+        diff = cv2.absdiff(self.prev_frame_gray, gray)
+        _, thresh = cv2.threshold(diff, 25, 255, cv2.THRESH_BINARY)
+        thresh = cv2.dilate(thresh, None, iterations=2)
+
+        contours, _ = cv2.findContours(
+            thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        total_area = 0
+        best_rect = None
+        frame_area = frame.shape[0] * frame.shape[1]
+
+        for contour in contours:
+            area = cv2.contourArea(contour)
+            if area < 800:
+                continue
+            total_area += area
+            if best_rect is None or area > cv2.contourArea(
+                cv2.boundingRect(best_rect) if best_rect else np.zeros((1, 2))
+            ):
+                best_rect = cv2.boundingRect(contour)
+
+        self.prev_frame_gray = gray
+
+        if total_area == 0 or best_rect is None:
+            return result
+
+        x, y, w, h = best_rect
+        cx, cy = x + w // 2, y + h // 2
+
+        result["detected"] = True
+        result["amount"] = min(100.0, (total_area / frame_area) * 100)
+        result["center"] = (cx, cy)
+
+        return result
+
+    # =========================================================================
+    # КУЛДАУНЫ
+    # =========================================================================
+
+    def _is_on_cooldown(self, key):
+        if key not in self.cooldowns:
+            return False
+        elapsed = time.time() - self.cooldowns[key]
+        limit = self.student_cooldown if key != "unknown" else self.unknown_cooldown
+        return elapsed < limit
+
+    def _set_cooldown(self, key, seconds):
+        self.cooldowns[key] = time.time()
+
+    def clear_all_cooldowns(self):
+        self.cooldowns.clear()
+
+    # =========================================================================
+    # ОТРИСОВКА
+    # =========================================================================
+
+    def draw_overlay(self, frame, result):
+        """
+        Нарисовать зоны проходов и результат на кадре.
+
+        Args:
+            frame: Кадр (numpy.ndarray).
+            result: Словарь от check().
+
+        Returns:
+            Кадр с наложенной информацией.
+        """
+        display = frame.copy()
+        h, w = display.shape[:2]
+
+        # Линия разделения проходов
+        line_y = int(h * (self.line_y_percent / 100.0))
+
+        # Полупрозрачные зоны
+        overlay = display.copy()
+
+        # Проход 1 (верх) — лёгкий зелёный
+        cv2.rectangle(overlay, (0, 0), (w, line_y), (0, 100, 0), -1)
+        # Проход 2 (низ) — лёгкий синий
+        cv2.rectangle(overlay, (0, line_y), (w, h), (0, 0, 100), -1)
+
+        cv2.addWeighted(overlay, 0.15, display, 0.85, 0, display)
+
+        # Линия разделения
+        cv2.line(display, (0, line_y), (w, line_y), (255, 255, 0), 2)
+
+        # Названия проходов
+        cv2.putText(display, self.passage_1_name, (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        cv2.putText(display, self.passage_2_name, (10, line_y + 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 200, 0), 2)
+
+        # Результат
+        if result.get("alert"):
+            level = result.get("level", "INFO")
+            passage = result.get("passage_name", "")
+
+            if level == "WARNING":
+                color = (0, 165, 255)
+                text = f"[!] {passage}: {result.get('reason', '')}"
             else:
-                # НЕТ разрешения → ТРЕВОГА!
-                key = f"exit_{student_name}"
-                if self._cooldown(key):
-                    return {'alert': False, 'reason': 'COOLDOWN'}
-                
-                return {
-                    'alert': True,
-                    'level': 'CRITICAL',
-                    'sound': True,
-                    'photo': True,
-                    'video': True,
-                    'message': (
-                        f"🚨 {student_name} ({student_class or '?'})\n"
-                        f"Пытается выйти!\n"
-                        f"❌ НЕ ОТПРОСИЛСЯ!\n"
-                        f"🕐 {now}\n\n"
-                        f"🔴 ОСТАНОВИТЬ!"
-                    ),
-                    'reason': 'NO_PERM'
-                }
-        
-        # ========================================
-        # СЦЕНАРИЙ 3 И 4: Лицо НЕ ВИДНО
-        # ========================================
-        else:
-            
-            pending = self.get_pending()
-            
-            if pending:
-                # === СЦЕНАРИЙ 3: Есть разрешение → проверь! ===
-                
-                # Берём ПЕРВОГО ожидающего (обычно один)
-                p = pending[0]
-                
-                return {
-                    'alert': True,
-                    'level': 'WARNING',
-                    'sound': False,
-                    'photo': True,
-                    'video': True,
-                    'message': (
-                        f"⚠️ На выходе: лицо не видно!\n\n"
-                        f"📋 Учитель разрешил:\n"
-                        f"   👤 {p['name']} ({p['class']})\n\n"
-                        f"🔍 Возможно это он!\n"
-                        f"🕐 {now}\n\n"
-                        f"⚠️ Охранник: проверить!"
-                    ),
-                    'reason': 'CHECK_SPECIFIC_STUDENT'
-                }
-            
-            else:
-                # === СЦЕНАРИЙ 4: Никто не ждёт → ТРЕВОГА! ===
-                
-                return {
-                    'alert': True,
-                    'level': 'CRITICAL',
-                    'sound': True,
-                    'photo': True,
-                    'video': True,
-                    'message': (
-                        f"🚨 КТО-ТО ВЫШЕЛ с территории!\n\n"
-                        f"⚠️ Лицо НЕ распознано!\n"
-                        f"❌ Никто не ожидался!\n"
-                        f"🕐 {now}\n\n"
-                        f"🔴 ПРОВЕРИТЬ!"
-                    ),
-                    'reason': 'UNKNOWN_NO_PERM'
-                }
-    
-    def _cooldown(self, key, seconds=300):
-        now = time.time()
-        if key in self.cooldowns:
-            if now - self.cooldowns[key] < seconds:
-                return True
-        self.cooldowns[key] = now
-        return False
+                color = (0, 255, 0)
+                text = f"[OK] {passage}: {result.get('reason', '')}"
+
+            # Фон для текста
+            (tw, th), _ = cv2.getTextSize(
+                text, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2
+            )
+            cv2.rectangle(display, (10, h - th - 15), (10 + tw + 10, h - 5),
+                         color, -1)
+            cv2.putText(display, text, (15, h - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+
+        return display
 
 
 # =============================================================================
-# ТЕСТ
+# ТЕСТИРОВАНИЕ
 # =============================================================================
 
 def test():
+    """
+    Тестирование ZoneChecker.
+
+    Запуск: python zone_checker.py
+    """
     print("\n" + "=" * 60)
-    print("🗺️ SAFE SCHOOL - 4 сценария (ФИНАЛ)")
+    print("SafeSchool - Zone Checker Test")
+    print("Одна камера — два прохода")
     print("=" * 60 + "\n")
-    
-    z = ZoneChecker()
-    
-    # Учитель даёт разрешения Ахмету и Дине
-    z.add_permission("Ахмет", "8Б", "Гульнара")
-    z.add_permission("Дина", "9А", "Серик")
-    
-    tests = [
-        ("1️⃣ Лицо видно + НЕТ разрешения → 🚨 ТРЕВОГА", 
-         z.check_exit("Мадина", "10А", face_seen=True)),
-        
-        ("2️⃣ Лицо видно + ЕСТЬ разрешение → ✅ OK", 
-         z.check_exit("Ахмет", "8Б", face_seen=True)),
-        
-        ("3️⃣ Лицо НЕ видно + ЕСТЬ разрешение → ⚠️ ПРОВЕРЬ [ИМЯ]", 
-         z.check_exit(face_seen=False)),
-        
-        ("4️⃣ Лицо НЕ видно + НЕТ разрешения → 🚨 КТО-ТО ВЫШЕЛ", 
-         None),  # Сначала очистим разрешения
-    ]
-    
-    # Сценарий 4: убираем все разрешения
-    z.permissions_today.clear()
-    tests[3] = ("4️⃣ Лицо НЕ видно + НЕТ разрешения → 🚨 КТО-ТО ВЫШЕЛ",
-               z.check_exit(face_seen=False))
-    
-    for desc, r in tests:
-        if r is None:
-            continue
-        print(f"{desc}:")
-        if r.get('alert'):
-            print(f"   ⚡ [{r['level']}]")
-            print(f'   📩\n{r["message"]}\n')
-        else:
-            print(f"   ✓ Тихо ({r['reason']})\n")
-    
+
+    # Конфигурация проходов (из config.py)
+    passages = {
+        "passage_1": {
+            "name": "Главный проход",
+            "line_y_percent": 50,
+        },
+        "passage_2": {
+            "name": "Второй проход",
+            "line_y_percent": 50,
+        },
+    }
+
+    cooldowns = {
+        "student_seconds": 30,
+        "unknown_seconds": 15,
+    }
+
+    checker = ZoneChecker(passages, cooldowns)
+
+    print("СЦЕНАРИИ:")
+    print("   1. Ученик распознан — лицо в верхней половине (Проход 1)")
+    print("   2. Ученик распознан — лицо в нижней половине (Проход 2)")
+    print("   3. Тот же ученик — кулдаун (не спамит)")
+    print("   4. Нет данных\n")
+
+    # Сценарий 1: Лицо в верхней половине = Проход 1
+    result = checker.check(
+        face_result={"name": "Ахмет", "confidence": 0.92, "is_known": True},
+        face_bbox=[100, 100, 300, 350],  # y=100-350, выше середины (720/2=360)
+        camera_id="main",
+    )
+    print("Сценарий 1 (ученик, лицо сверху):")
+    _print_result(result)
+
+    # Сценарий 2: Лицо в нижней половине = Проход 2
+    checker.clear_all_cooldowns()
+    result = checker.check(
+        face_result={"name": "Дина", "confidence": 0.88, "is_known": True},
+        face_bbox=[200, 400, 400, 650],  # y=400-650, ниже середины
+    )
+    print("Сценарий 2 (ученик, лицо снизу):")
+    _print_result(result)
+
+    # Сценарий 3: Кулдаун
+    result = checker.check(
+        face_result={"name": "Дина", "confidence": 0.88, "is_known": True},
+        face_bbox=[200, 400, 400, 650],
+    )
+    print("Сценарий 3 (кулдаун):")
+    _print_result(result)
+
+    # Сценарий 4: Нет данных
+    checker.clear_all_cooldowns()
+    result = checker.check()
+    print("Сценарий 4 (нет данных):")
+    _print_result(result)
+
     print("=" * 60)
-    print("✅ Готово!\n")
+    print("[OK] Тест завершён!\n")
+
+
+def _print_result(result):
+    if result.get("alert"):
+        print(f"   [{result['level']}] {result['reason']}")
+        print(f"   Проход: {result.get('passage_name', '?')}")
+        print(f"   {result['message']}\n")
+    else:
+        print(f"   Тихо ({result['reason']})\n")
 
 
 if __name__ == "__main__":
