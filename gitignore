@@ -1,0 +1,54 @@
+# =============================================================================
+# SafeSchool — .gitignore
+# =============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Виртуальное окружение
+venv/
+env/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Логи
+logs/
+*.log
+
+# База данных (у каждого своя)
+data/safeschool.db
+
+# Кэш распознавания (пересоздаётся автоматически)
+data/face_encodings.pkl
+
+# Скриншоты и записи
+screenshots/
+recordings/
+
+# Модели (скачиваются автоматически при первом запуске)
+models/
+
+# Секреты
+.env
+*.env

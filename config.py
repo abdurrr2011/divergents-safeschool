@@ -1,47 +1,75 @@
 """
 SafeSchool - Configuration File
 ================================
-Файл настроек системы.
-Вся конфигурация в одном месте.
+Конфигурация системы SafeSchool.
+
+Автор: Абдурахман
+Школа: Divergents Leadership School
+Город: Усть-Каменогорск
 """
+
+import os
 
 # =============================================================================
 # 1. КАМЕРЫ
 # =============================================================================
-# Для MVP используем веб-камеру ноутбука!
-# Когда будет настоящая камера в школе — заменишь на реальный rtsp_url
 
 CAMERAS = {
-    "WEBCAM": {
-        "name": "Тестовая камера (веб-камера)",
-        "rtsp_url": None,  # None = использовать встроенную камеру
-        "location": "Тестовый режим",
-        "floor": 0,
-        "zone_type": "CRITICAL"  # Для теста - критическая зона
-    }
+    # Веб-камера MacBook (для MVP)
+    "webcam": {
+        "source": 0,                         # 0 = встроенная камера
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "mirror": True,                      # Зеркально как селфи
+        "name": "Веб-камера MacBook"
+    },
+
+    # IP-камеры (для продакшена — раскомментируй, когда будут реальные камеры)
+    # "cam_exit_main": {
+    #     "source": "rtsp://192.168.1.10:554/stream1",
+    #     "name": "Главный выход",
+    #     "location": "Служебный вход / 1. Мохог",
+    #     "type": "exit",
+    #     "width": 1920,
+    #     "height": 1080,
+    #     "fps": 25,
+    # },
+    # "cam_exit_back": {
+    #     "source": "rtsp://192.168.1.10:555/stream2",
+    #     "name": "Задний выход",
+    #     "location": "Чёрный двор / Задний вход",
+    #     "type": "exit",
+    #     "width": 1920,
+    #     "height": 1080,
+    #     "fps": 25,
+    # },
 }
 
 # =============================================================================
-# 2. БАЗА ДАННЫХ (SQLite)
+# 2. БАЗА ДАННЫХ
 # =============================================================================
 
 DATABASE = {
-    "path": "data/safeschool.db",        # Файл БД (создастся автоматически!)
-    "students_table": "students",         # Таблица учеников
-    "teachers_table": "teachers",         # Таблица учителей
-    "incidents_log": "incidents_log"      # Лог нарушений
+    "path": "data/safeschool.db",
+    "students_table": "students",
+    "incidents_log": "incidents_log",
+    "access_log": "access_log",
 }
 
 # =============================================================================
 # 3. TELEGRAM УВЕДОМЛЕНИЯ
 # =============================================================================
-# ПОКА НЕ НАСТРОЕН! Настроишь когда создашь бота
-# Как создать: найди @BotFather → /newbot → получи токен
 
 TELEGRAM = {
-    "bot_token": "",                      # <-- СЮДА ВСТАВИТЬ ТОКЕН ОТ BOTFATHER
-    "chat_id": "",                        # <-- СЮДА ID ЧАТА ОХРАННИКА
-    "enabled": False                      # False = выключено (пока нет токена)
+    # Получи токен у @BotFather -> /newbot
+    "bot_token": "",                   # Токен от BotFather (заполни перед включением)
+    "chat_id": "",                     # Твой Chat ID (узнай у @userinfobot)
+    "enabled": False,                  # Включить после заполнения bot_token и chat_id
+
+    # Права бота
+    "allow_photo": True,               # Можно присылать фото
+    "allow_voice_notes": True,         # Голосовые сообщения
 }
 
 # =============================================================================
@@ -49,35 +77,49 @@ TELEGRAM = {
 # =============================================================================
 
 FACE_RECOGNITION = {
-    # Модели InsightFace (готовые bundles)
-    "detection_model": "buffalo_l",      # Детекция лиц (точная)
-    "recognition_model": "buffalo_l",    # Распознавание (arcface)
-    
-    # Пороги уверенности
-    "det_thresh": 0.5,                   # Мин уверенность для детекции
-    "recog_thresh": 0.4,                 # Мин сходство для распознавания
-    
-    # Папки
-    "students_photos_dir": "data/students_photos/",
-    "models_dir": "models/",            # ← НОВАЯ: папка для моделей IF
+    # Модель InsightFace (скачается автоматически при первом запуске)
+    "model_name": "buffalo_l",
+    "encoding_model": "large",         # Размер эмбеддинга (512 чисел)
+    "tolerance": 0.55,                # Строгость сравнения (0.3 — строже, 0.7 — мягче)
+    "min_face_size": 50,              # Минимальный размер лица в пикселях
+
+    # Пути к файлам
+    "photos_dir": "data/students_photos/",
+    "encodings_file": "data/face_encodings.pkl",
 }
 
 # =============================================================================
-# 5. ПРАВИЛА ЗОН
+# 5. ЗОНЫ ПРОХОДОВ (одна камера — два прохода)
 # =============================================================================
 
-ZONE_RULES = {
-    "CRITICAL": {
-        "immediate_alert": True,          # Сразу слать тревогу в Telegram
-        "log_to_database": True,          # Записывать в базу
-        "take_screenshot": True           # Сохранять фото нарушения
+# Камера снимает оба прохода одновременно.
+# Кадр делится на две зоны по горизонтали (Y-координата).
+# Всё что ВЫШЕ линии = Проход 1, НИЖЕ = Проход 2.
+
+PASSAGES = {
+    "passage_1": {
+        "name": "Главный проход",
+        "description": "Основной вход/выход школы",
+        # Зона в кадре (в процентах от высоты)
+        "zone_y_start": 0.0,      # Верх кадра (0%)
+        "zone_y_end": 0.5,        # Середина кадра (50%)
+        # Если нужно по Y-линии:
+        "line_y_percent": 50,     # Линия разделения на 50% высоты
     },
-    
-    "MONITORING": {
-        "immediate_alert": False,         # Не сразу тревожить
-        "log_to_database": True,          # Записывать
-        "take_screenshot": False          # Без фото
-    }
+    "passage_2": {
+        "name": "Второй проход",
+        "description": "Дополнительный вход/выход",
+        # Зона в кадре (в процентах от высоты)
+        "zone_y_start": 0.5,      # Середина кадра (50%)
+        "zone_y_end": 1.0,        # Низ кадра (100%)
+        "line_y_percent": 50,     # Та же линия разделения
+    },
+}
+
+# Кулдауны (чтобы не спамить уведомлениями)
+COOLDOWNS = {
+    "student_seconds": 30,       # Повторное уведомление для ученика (сек)
+    "unknown_seconds": 15,       # Повторное уведомление для неизвестного (сек)
 }
 
 # =============================================================================
@@ -85,88 +127,89 @@ ZONE_RULES = {
 # =============================================================================
 
 SYSTEM = {
-    "check_interval": 1.0,                # Проверять каждую секунду
-    "log_level": "INFO",                  # Уровень логирования
-    "log_file": "logs/safeschool.log",    # Файл логов
-    "max_log_size_mb": 10                 # Макс размер логов (МБ)
+    "version": "1.0.0",
+    "mode": "development",            # "development" или "production"
+    "school_name": "Divergents Leadership School",
+    "city": "Усть-Каменогорск",
+    "country": "Kazakhstan",
+    "language": "ru",                 # "ru" или "kz"
 }
 
 # =============================================================================
-# 7. ЯЗЫК ИНТЕРФЕЙСА
+# 7. ИНТЕРФЕЙС (ОКНО)
 # =============================================================================
 
-LANGUAGE = {
-    "default": "ru"                       # 'ru' = русский, 'kz' = казахский
+UI_CONFIG = {
+    "window_name": "SafeSchool v1.0",
+    "show_fps": True,
+    "show_confidence": True,
+    "show_student_name": True,
+    "show_camera_info": True,
+    "window_size": (1280, 720),       # Размер окна
+    "font_scale": 0.7,
+    "colors": {
+        "face_box": (0, 255, 0),           # Рамка лица — зелёный
+        "unknown_person": (0, 0, 255),     # Неизвестный — красный
+        "alert_critical": (255, 0, 0),     # Тревога — красный
+        "alert_warning": (0, 165, 255),    # Предупреждение — оранжевый
+        "info": (100, 200, 0),             # Информация
+        "success": (0, 200, 0),            # Успех — зелёный
+    },
 }
 
 # =============================================================================
-# 8. РЕЖИМ ОТЛАДКИ (для тестов!)
+# 8. ЛОГИРОВАНИЕ
 # =============================================================================
 
-DEBUG = {
-    "mode": True,                         # True = режим отладки (много логов)
-    "use_webcam": True,                   # True = использовать веб-камеру
-    "show_video_window": True             # True = показывать окно с камерой
+LOGGING_CONFIG = {
+    "level": "INFO",                  # "DEBUG", "INFO" или "WARNING"
+    "log_file": "logs/safeschool.log",
+    "log_to_console": True,
+    "max_log_size_mb": 10,
+    "backup_count": 7,
 }
 
+# =============================================================================
+# 9. ПАРАМЕТРЫ КАМЕРЫ
+# =============================================================================
+
+CHECK_INTERVAL = 1.0                 # Как часто проверять камеру (сек)
+MAX_FPS_WANTED = 30                  # Желаемый FPS
+MIN_FPS_ACCEPTABLE = 15              # Минимально приемлемый FPS
 
 # =============================================================================
-# ФУНКЦИЯ ПРОВЕРКИ КОНФИГУРАЦИИ
+# 10. ДОПУСТИМЫЕ ФОРМАТЫ ФАЙЛОВ
 # =============================================================================
 
-def check_config():
-    """
-    Проверяет что все папки существуют и настройки корректны.
-    Запускается при старте программы.
-    """
-    import os
-    
-    print("=" * 50)
-    print("🔧 SafeSchool - проверка конфигурации")
-    print("=" * 50)
-    
-    # Создаем нужные папки если их нет
-    folders_to_create = [
-        "data",
-        FACE_RECOGNITION["students_photos_dir"],
-        "logs"
+ALLOWED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".bmp"]
+
+# =============================================================================
+# 11. УТИЛИТЫ
+# =============================================================================
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def ensure_directories():
+    """Создать все необходимые папки, если их нет."""
+    dirs = [
+        os.path.join(BASE_DIR, "data"),
+        os.path.join(BASE_DIR, "data", "students_photos"),
+        os.path.join(BASE_DIR, "logs"),
     ]
-    
-    for folder in folders_to_create:
-        if not os.path.exists(folder):
-            try:
-                os.makedirs(folder)
-                print(f"✅ Создана папка: {folder}")
-            except Exception as e:
-                print(f"❌ Ошибка создания папки {folder}: {e}")
-        else:
-            print(f"✅ Папка существует: {folder}")
-    
-    # Проверяем фото учеников
-    photos_dir = FACE_RECOGNITION["students_photos_dir"]
-    if os.path.exists(photos_dir):
-        files = os.listdir(photos_dir)
-        if files:
-            print(f"✅ Найдено фото учеников: {len(files)} шт.")
-            for f in files:
-                print(f"   📷 {f}")
-        else:
-            print("⚠️  Папка с фото пуста! Добавь фото учеников")
-    
-    # Проверяем Telegram
-    if not TELEGRAM["bot_token"]:
-        print("⚠️  Telegram: токен не установлен (уведомления отключены)")
-        print("   Чтобы включить: создай бота у @BotFather и вставь токен")
-    else:
-        print("✅ Telegram: настроен")
-    
-    print("=" * 50)
-    print("🎉 Конфигурация проверена!")
-    print("=" * 50)
-    
-    return True
+    for directory in dirs:
+        os.makedirs(directory, exist_ok=True)
+    return dirs
 
 
-# Если запускаем этот файл напрямую → проверяем конфигурацию
-if __name__ == "__main__":
-    check_config()
+def get_camera_source(camera_key="webcam"):
+    """Получить источник камеры по ключу из CAMERAS."""
+    camera = CAMERAS.get(camera_key)
+    if camera is None:
+        raise KeyError(f"Камера '{camera_key}' не найдена в конфигурации")
+    return camera["source"]
+
+
+def get_database_path():
+    """Получить полный путь к базе данных."""
+    return os.path.join(BASE_DIR, DATABASE["path"])
