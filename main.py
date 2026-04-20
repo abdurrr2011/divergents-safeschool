@@ -303,7 +303,7 @@ class SafeSchoolApp:
         cv2.rectangle(display, (0, 0), (w, 45), (0, 0, 0), -1)
 
         # FPS
-        fps = self.camera.get_fps()
+        fps = self.camera.fps
         cv2.putText(display, f"FPS: {fps:.1f}", (10, 28),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
@@ -331,7 +331,7 @@ class SafeSchoolApp:
         print("SafeSchool — Статистика сессии")
         print("=" * 40)
         print(f"  Время работы:     {minutes:.1f} мин")
-        print(f"  FPS:              {self.camera.get_fps():.1f}")
+        print(f"  FPS:              {self.camera.fps:.1f}")
         print(f"  Всего кадров:     {self.camera.frame_count}")
         print(f"  Детекций:         {self.detections_count}")
         print(f"  Уведомлений:      {self.notifications_count}")
