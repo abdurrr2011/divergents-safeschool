@@ -260,6 +260,7 @@ class ZoneChecker:
         )
 
         total_area = 0
+        best_area = 0
         best_rect = None
         frame_area = frame.shape[0] * frame.shape[1]
 
@@ -268,9 +269,8 @@ class ZoneChecker:
             if area < 800:
                 continue
             total_area += area
-            if best_rect is None or area > cv2.contourArea(
-                cv2.boundingRect(best_rect) if best_rect else np.zeros((1, 2))
-            ):
+            if area > best_area:
+                best_area = area
                 best_rect = cv2.boundingRect(contour)
 
         self.prev_frame_gray = gray
