@@ -349,10 +349,13 @@ class SafeSchoolApp:
         self.camera.stop()
         cv2.destroyAllWindows()
 
+        # Сначала статистика (БД ещё открыта!)
+        self._print_statistics()
+
+        # Потом закрываем БД
         if self.database:
             self.database.close()
 
-        self._print_statistics()
         print("[OK] SafeSchool остановлен\n")
 
 
