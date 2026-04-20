@@ -45,7 +45,7 @@ class FaceDetector:
 
         # Загружаем веса (~200MB при первом запуске)
         if cpu:
-            self.app.prepare(ctx_id=-1, det_size=(320, 320))  # CPU
+            self.app.prepare(ctx_id=-1, det_size=(640, 640))  # CPU — высокий размер для точности
         else:
             self.app.prepare(ctx_id=0, det_size=(640, 640))  # GPU
 
