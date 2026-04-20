@@ -33,6 +33,68 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+
+# ===================== РУССКИЙ ТЕКСТ В OPENCV =====================
+# cv2.putText НЕ поддерживает кириллицу.
+# Поэтому используем Pillow (PIL) для русского текста.
+
+# Путь к шрифту с кириллицей (ищем в системе)
+_FONT_PATH = None
+_FONT_SEARCH = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/SFNSText.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+]
+for _f in _FONT_SEARCH:
+    if os.path.exists(_f):
+        _FONT_PATH = _f
+        break
+
+
+def put_text(frame, text, pos, font_size=24, color=(255, 255, 255), bg_color=None):
+    """
+    Нарисовать русский текст на кадре (BGR numpy array).
+
+    Args:
+        frame: Кадр (numpy.ndarray, BGR).
+        text: Текст (поддерживает кириллицу).
+        pos: Позиция (x, y) — левый верхний угол.
+        font_size: Размер шрифта в пикселях.
+        color: Цвет текста (R, G, B) для PIL.
+        bg_color: Фон за текстом (R, G, B) или None.
+    """
+    x, y = pos
+
+    # Конвертируем BGR (OpenCV) → RGB (PIL)
+    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(frame_rgb)
+    draw = ImageDraw.Draw(pil_img)
+
+    # Загружаем шрифт
+    try:
+        font = ImageFont.truetype(_FONT_PATH, font_size) if _FONT_PATH else ImageFont.load_default()
+    except Exception:
+        font = ImageFont.load_default()
+
+    # Если нужен фон — рисуем прямоугольник
+    if bg_color is not None:
+        bbox = draw.textbbox((x, y), text, font=font)
+        padding = 4
+        draw.rectangle(
+            [bbox[0] - padding, bbox[1] - padding, bbox[2] + padding, bbox[3] + padding],
+            fill=bg_color,
+        )
+
+    # Рисуем текст
+    draw.text((x, y), text, font=font, fill=color)
+
+    # Конвертируем обратно RGB → BGR
+    frame_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+    frame[:] = frame_bgr
 
 from config import (
     CAMERAS, DATABASE, TELEGRAM, FACE_RECOGNITION,
@@ -326,21 +388,21 @@ class SafeSchoolApp:
 
         # FPS
         fps = self.camera.fps
-        cv2.putText(display, f"FPS: {fps:.1f}", (10, 28),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        put_text(display, f"FPS: {fps:.1f}", (10, 10),
+                 font_size=22, color=(0, 255, 0))
 
         # Лица
-        cv2.putText(display, f"Faces: {face_count}", (170, 28),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        put_text(display, f"Faces: {face_count}", (170, 10),
+                 font_size=22, color=(0, 255, 255))
 
         # Уведомления
-        cv2.putText(display, f"Alerts: {self.notifications_count}", (350, 28),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+        put_text(display, f"Alerts: {self.notifications_count}", (350, 10),
+                 font_size=22, color=(0, 165, 255))
 
         # Школа
         school = SYSTEM.get("school_name", "")
-        cv2.putText(display, school, (w - 200, 28),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
+        put_text(display, school, (w - 350, 10),
+                 font_size=20, color=(200, 200, 200))
 
         return display
 

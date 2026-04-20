@@ -17,11 +17,53 @@ SafeSchool - Zone Checker
     3. Если выше = Проход 1, ниже = Проход 2
 """
 
+import os
 import time
 from datetime import datetime
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+
+# ===================== РУССКИЙ ТЕКСТ В OPENCV =====================
+_FONT_PATH = None
+_FONT_SEARCH = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/SFNSText.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+]
+for _f in _FONT_SEARCH:
+    if os.path.exists(_f):
+        _FONT_PATH = _f
+        break
+
+
+def put_text(frame, text, pos, font_size=24, color=(255, 255, 255), bg_color=None):
+    """Нарисовать текст с кириллицей на кадре OpenCV."""
+    x, y = pos
+    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(frame_rgb)
+    draw = ImageDraw.Draw(pil_img)
+
+    try:
+        font = ImageFont.truetype(_FONT_PATH, font_size) if _FONT_PATH else ImageFont.load_default()
+    except Exception:
+        font = ImageFont.load_default()
+
+    if bg_color is not None:
+        bbox = draw.textbbox((x, y), text, font=font)
+        padding = 4
+        draw.rectangle(
+            [bbox[0] - padding, bbox[1] - padding, bbox[2] + padding, bbox[3] + padding],
+            fill=bg_color,
+        )
+
+    draw.text((x, y), text, font=font, fill=color)
+    frame_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+    frame[:] = frame_bgr
 
 
 class ZoneChecker:
@@ -339,10 +381,10 @@ class ZoneChecker:
         cv2.line(display, (0, line_y), (w, line_y), (255, 255, 0), 2)
 
         # Названия проходов
-        cv2.putText(display, self.passage_1_name, (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-        cv2.putText(display, self.passage_2_name, (10, line_y + 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 200, 0), 2)
+        put_text(display, self.passage_1_name, (10, 5),
+                 font_size=22, color=(0, 255, 0))
+        put_text(display, self.passage_2_name, (10, line_y + 5),
+                 font_size=22, color=(255, 200, 0))
 
         # Результат
         if result.get("alert"):
@@ -350,20 +392,14 @@ class ZoneChecker:
             passage = result.get("passage_name", "")
 
             if level == "WARNING":
-                color = (0, 165, 255)
                 text = f"[!] {passage}: {result.get('reason', '')}"
+                bg = (0, 100, 180)
             else:
-                color = (0, 255, 0)
                 text = f"[OK] {passage}: {result.get('reason', '')}"
+                bg = (0, 100, 0)
 
-            # Фон для текста
-            (tw, th), _ = cv2.getTextSize(
-                text, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2
-            )
-            cv2.rectangle(display, (10, h - th - 15), (10 + tw + 10, h - 5),
-                         color, -1)
-            cv2.putText(display, text, (15, h - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            put_text(display, text, (10, h - 35),
+                     font_size=22, color=(255, 255, 255), bg_color=bg)
 
         return display
 
