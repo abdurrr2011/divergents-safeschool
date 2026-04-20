@@ -174,23 +174,33 @@ class SafeSchoolApp:
 
                 # 2. Детекция лиц (каждый N-й кадр для производительности)
                 faces = []
-                if frame_skip % process_every == 0:
-                    faces = self.detector.detect(frame)
+                try:
+                    if frame_skip % process_every == 0:
+                        faces = self.detector.detect(frame)
+                except Exception as e:
+                    print(f"[ERROR] Детекция лиц: {e}")
+                    faces = []
 
                 # 3. Обрабатываем каждое найденное лицо
                 if faces:
-                    self._process_faces(faces, frame)
+                    try:
+                        self._process_faces(faces, frame)
+                    except Exception as e:
+                        print(f"[ERROR] Обработка лиц: {e}")
 
                     # Рисуем рамки
                     display = self._draw_faces(display, faces)
                 else:
                     # Нет лиц — проверяем движение (для неизвестных)
-                    zone_result = self.zone_checker.check(frame=frame)
-                    if zone_result.get("alert"):
-                        alert_data = self.alert_system.process(zone_result)
-                        if alert_data.get("send"):
-                            self.notifier.send_alert(alert_data)
-                            self.notifications_count += 1
+                    try:
+                        zone_result = self.zone_checker.check(frame=frame)
+                        if zone_result.get("alert"):
+                            alert_data = self.alert_system.process(zone_result)
+                            if alert_data.get("send"):
+                                self.notifier.send_alert(alert_data)
+                                self.notifications_count += 1
+                    except Exception as e:
+                        print(f"[ERROR] ZoneChecker: {e}")
 
                 # 4. Рисуем UI
                 display = self._draw_ui(display, len(faces))
@@ -225,36 +235,48 @@ class SafeSchoolApp:
             frame: Кадр.
         """
         for face in faces:
-            face_bbox = face.bbox.tolist()
+            try:
+                # Получаем bbox
+                if not hasattr(face, 'bbox'):
+                    continue
+                face_bbox = face.bbox.tolist()
 
-            # Распознаём кто это
-            recognition = self.recognizer.recognize(face.embedding)
+                # Получаем embedding
+                embedding = getattr(face, 'embedding', None)
+                if embedding is None:
+                    continue
 
-            # Определяем через какой проход
-            zone_result = self.zone_checker.check(
-                frame=frame,
-                face_result=recognition,
-                face_bbox=face_bbox,
-            )
+                # Распознаём кто это
+                recognition = self.recognizer.recognize(embedding)
 
-            if not zone_result.get("alert"):
-                continue
+                # Определяем через какой проход
+                zone_result = self.zone_checker.check(
+                    frame=frame,
+                    face_result=recognition,
+                    face_bbox=face_bbox,
+                )
 
-            self.detections_count += 1
+                if not zone_result.get("alert"):
+                    continue
 
-            # Формируем алерт
-            alert_data = self.alert_system.process(
-                zone_result=zone_result,
-                face_result=recognition,
-            )
+                self.detections_count += 1
 
-            # Отправляем уведомление
-            if alert_data.get("send"):
-                self.notifier.send_alert(alert_data)
-                self.notifications_count += 1
+                # Формируем алерт
+                alert_data = self.alert_system.process(
+                    zone_result=zone_result,
+                    face_result=recognition,
+                )
 
-            # Рисуем рамку с результатом
-            self._draw_face_result(frame, face, recognition, zone_result)
+                # Отправляем уведомление
+                if alert_data.get("send"):
+                    self.notifier.send_alert(alert_data)
+                    self.notifications_count += 1
+
+                # Рисуем рамку с результатом
+                self._draw_face_result(frame, face, recognition, zone_result)
+
+            except Exception as e:
+                print(f"[ERROR] Обработка одного лица: {e}")
 
     def _draw_face_result(self, frame, face, recognition, zone_result):
         """Нарисовать рамку и информацию об одном лице."""
