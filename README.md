@@ -1,117 +1,116 @@
-SafeSchool 🎓
-Система умного видеонаблюдения с распознаванием лиц для школ.
+# SafeSchool
 
-🎯 ЧТО Я СДЕЛАЛ:
-13.04.2026 — Окружение
-✅ Git на Windows (школа) и Mac (дом)
-✅ GitHub аккаунт abdurai
-✅ Репозиторий safeschool
-✅ Авторизация (токен)
-✅ Создал структуру проекта (9 файлов)
+Face recognition access control system for **Divergents Leadership School**.
 
-Научился: Git, GitHub, Terminal, Personal Access Token
+## Overview
 
-14.04.2026 — Фундамент (День 1)
-✅ Переименовал файлы: camera_test → camera_manager, face_detection → face_detector
-✅ Создал: face_recognizer, zone_checker, alert_system
-✅ Написал config.py ⚙️ — настройки системы
-✅ Написал database.py 🗄️ — база данных SQLite
-✅ Загрузил всё на GitHub
+SafeSchool monitors school passages using a single camera with real-time face recognition. When a person passes through, the system identifies them and sends a notification to the security guard via Telegram. Unknown persons trigger an immediate alert.
 
-Структура проекта:
-
-safeschool/
-├── config.py ⚙️ Настройки
-├── database.py 🗄️ База данных
-├── camera_manager.py 📹 Камера
-├── face_detector.py 🔍 Детекция лиц
-├── face_recognizer.py 🧠 Распознавание (пустой)
-├── zone_checker.py 📍 Зоны (пустой)
-├── alert_system.py ⚠️ Тревоги (пустой)
-├── notification.py 📱 Telegram (пустой)
-└── main.py 🚀 Главный файл (пустой)
-
-
-
-
----
-
-### 15.04.2026 — Реальный код! (День 2) 
-
-#### ✅ ГОТОВЫЕ ФАЙЛЫ:
-
-**config.py** ⚙️  
-✅ Камеры (веб-камера для MVP)  
-✅ База данных (SQLite)  
-✅ Telegram (заготовка)  
-✅ Зоны (CRITICAL / MONITORING)  
-✅ Отладка (use_webcam=True)
-
-**database.py** 🗄️  
-✅ Авто-создание таблиц (students, incidents_log, access_log)  
-✅ Добавление учеников  
-✅ Логирование нарушений  
-✅ Статистика (сегодня, за неделю)
-
-**camera_manager.py** 📹  
-✅ Веб-камера работает!  
-✅ IP-камеры RTSP (для потом)  
-✅ Получение кадров RGB (для AI)  
-✅ Окно превью  
-✅ **ПРОТЕСТИРОВАНО НА MAC!** ✅ (вижу себя 1280x720)
-
-#### ❌ ПУСТЫЕ ФАЙЛЫ (скоро буду писать):
-- [ ] `face_detector.py` — следующий!
-- [ ] `face_recognizer.py`
-- [ ] `zone_checker.py`
-- [ ] `alert_system.py`
-- [ ] `notification.py`
-- [ ] `main.py`
-
----
-
-## 📊 СТАТИСТИКА:
-
-⏰ Время работы: ~5-6 часов  
-📝 Файлов создано: 9  
-🆑 Навыков: Git, GitHub, SQLite, OpenCV, Camera API  
-🚀 Готовность к MVP: **35%** (было 15%)
-
----
-
-## 📅 ПЛАН:
-
-**Завтра (16.04):**  
-[ ] Написать face_detector.py (находит лица)  
-[ ] Написать face_recognizer.py (узнаёт кто это)  
-[ ] Протестировать: программа должна сказать "Привет, Абдурахман!"  
-[ ] Commit + Push
-
----
-
-## 💻 КАК ЗАПУСКАТЬ:
-
-bash
-# Проверить конфигурацию
-python config.py
-
-# Проверить базу данных
-python database.py
-
-# Тестировать камеру
-python camera_manager.py
-
-# Запустить систему (когда будет готово!)
-python main.py
-
-
-🔧 ТЕХНОЛОГИИ:
-Python 3.10+ | OpenCV | face_recognition | SQLite | Telegram Bot API
-
-Всё бесплатно ✓ | Русский + Казахский ✓
+## Architecture
 
 ```
-👤 Автор:
-Абдурахман Сагынгалиев — ученик 8 класса, Интернат-школа, Усть-Каменогорск
+Camera --> Face Detection (InsightFace) --> Face Recognition (ArcFace)
+              |                                      |
+              v                                      v
+         Zone Checker (which passage?)         Database (SQLite)
+              |                                      |
+              v                                      v
+         Alert System ----------------------> Telegram Bot
+```
 
-GitHub: github.com/abdurai/safeschool
+A single camera covers two passages simultaneously. The frame is divided horizontally — the Y-coordinate of the detected face determines which passage was used.
+
+## Tech Stack
+
+| Component | Technology |
+|---|---|
+| Face Detection & Recognition | InsightFace (ArcFace, buffalo_l) |
+| Computer Vision | OpenCV |
+| Neural Network Runtime | ONNX Runtime |
+| Database | SQLite |
+| Notifications | Telegram Bot API (pyTelegramBotAPI) |
+| Language | Python 3.10+ |
+
+## Project Structure
+
+```
+safeschool/
+├── main.py              # Application entry point
+├── config.py            # Configuration (camera, telegram, recognition settings)
+├── camera_manager.py    # Camera capture (webcam / RTSP)
+├── face_detector.py     # Face detection using InsightFace
+├── face_recognizer.py   # Face embedding comparison (who is it?)
+├── zone_checker.py      # Passage determination (Y-coordinate based)
+├── alert_system.py      # Alert formatting and database logging
+├── notification.py      # Telegram notifications
+├── database.py          # SQLite (students, incidents, access log)
+├── requirements.txt
+├── .gitignore
+└── README.md
+```
+
+## Setup
+
+### 1. Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Add students
+
+Place student photos in `data/students_photos/`. The filename becomes the student identifier:
+
+```
+data/students_photos/
+├── abdu.jpg
+├── ahmet.jpg
+└── sana.jpg
+```
+
+One clear face photo per student. The system extracts a 512-dimensional face embedding automatically.
+
+### 3. Configure
+
+Edit `config.py`:
+
+- **Telegram** — set `bot_token` and `chat_id`, set `enabled: True`
+- **Recognition** — adjust `tolerance` (default `0.65`, lower = stricter)
+- **Cooldowns** — student notifications every 5 min, unknown every 2 min
+- **Camera** — `source: 0` for webcam, or RTSP URL for IP camera
+
+### 4. Run
+
+```bash
+python main.py
+```
+
+| Key | Action |
+|---|---|
+| `Q` | Quit |
+| `S` | Save screenshot |
+| `I` | Print statistics |
+
+## How Passage Detection Works
+
+The camera frame is split by a horizontal line at `line_y_percent` (default 50%):
+
+```
+┌─────────────────────────────┐
+│                             │
+│      Passage 1 (Main)       │  face center_y < line  -->  Passage 1
+│                             │
+│─────────────────────────────│  ← division line (50%)
+│                             │
+│    Passage 2 (Secondary)    │  face center_y >= line  -->  Passage 2
+│                             │
+└─────────────────────────────┘
+```
+
+## License
+
+Private project — not for public distribution.
+
+## Author
+
+**Abdurakhman Sagingaliev** — Divergents Leadership School, Ust-Kamenogorsk, Kazakhstan.
