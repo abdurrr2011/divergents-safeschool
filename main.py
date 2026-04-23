@@ -71,14 +71,14 @@ class SafeSchoolApp:
             tolerance=FACE_RECOGNITION.get("tolerance", 0.55),
         )
 
-        # 5. Face Recognition (load student database)
+        # 5. Face Recognition (share model with detector — save 400MB RAM)
         print("\n[4/7] Face Recognition...")
         self.recognizer = FaceRecognizer(
             photos_dir=FACE_RECOGNITION.get("photos_dir", "data/students_photos/"),
-            model_name=FACE_RECOGNITION.get("model_name", "buffalo_l"),
             threshold=FACE_RECOGNITION.get("tolerance", 0.55),
             encoding_file=FACE_RECOGNITION.get("encodings_file", "data/face_encodings.pkl"),
         )
+        self.recognizer.set_app(self.detector.app)  # Share model!
         self.recognizer.load_training_data()
 
         # 6. Zone Checker (one camera — two passages)

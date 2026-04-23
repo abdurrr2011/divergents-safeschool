@@ -1,14 +1,14 @@
 """
 SafeSchool - Face Recognizer Module (InsightFace)
 ==================================================
-Распознавание лиц по имени с помощью InsightFace ArcFace.
+Face recognition by name using InsightFace ArcFace.
 
-Точность: ~99.5% на LFW
-Не требует обучения — только сравнение embedding'ов (512 чисел).
+Accuracy: ~99.5% on LFW
+No training required — only embedding comparison (512 numbers).
 
-Архитектура:
-    FaceDetector  — детекция лиц, получение embedding'ов
-    FaceRecognizer — загрузка базы учеников, сравнение
+Architecture:
+    FaceDetector  — face detection, getting embeddings
+    FaceRecognizer — loading student database, comparison
 """
 
 import os
@@ -19,101 +19,105 @@ import pickle
 
 import cv2
 import numpy as np
-from insightface.app import FaceAnalysis
 
 
 class FaceRecognizer:
     """
-    Класс для распознавания лиц (КТО это?).
+    Face recognition class (WHO is it?).
 
-    Как работает:
-    1. Загружает фото учеников из папки → получает embeddings (512 чисел)
-    2. При новой детекции → сравнивает embedding с базой
-    3. Если косинусное расстояние < порога → УЗНАН
+    How it works:
+    1. Loads student photos from folder -> gets embeddings (512 numbers)
+    2. On new detection -> compares embedding with database
+    3. If cosine distance < threshold -> RECOGNIZED
 
-    Можно использовать двумя способами:
-    - Снаружи: передавать готовый embedding от FaceDetector
-    - Автономно: передавать изображение (запустит детекцию внутри)
+    Usage:
+    - External: pass ready embedding from FaceDetector
+    - Autonomous: pass image (will run detection internally)
     """
 
     def __init__(self, photos_dir="data/students_photos/",
-                 model_name="buffalo_l",
                  threshold=0.55,
                  encoding_file="data/face_encodings.pkl"):
         """
-        Инициализация распознавателя.
+        Initialize recognizer.
 
         Args:
-            photos_dir: Папка с фото учеников.
-            model_name: Модель InsightFace ("buffalo_l" — большая точная).
-            threshold: Порог узнавания (0.3-0.7). Меньше = строже.
-            encoding_file: Файл кэша embedding'ов.
+            photos_dir: Folder with student photos.
+            threshold: Recognition threshold (0.3-0.7). Lower = stricter.
+            encoding_file: Embedding cache file.
         """
         self.photos_dir = photos_dir
         self.threshold = threshold
         self.encoding_file = encoding_file
-        self.model_name = model_name
 
-        # База известных лиц
-        self.known_names = []        # ["Ахмет", "Рахат", ...]
-        self.known_encodings = []    # [numpy.ndarray(512), ...]
-        self.known_metadata = []     # [{"photo_path": ..., "confidence": ...}, ...]
+        # Known faces database
+        self.known_names = []
+        self.known_encodings = []
+        self.known_metadata = []
 
-        # InsightFace (для автономной работы — получение embedding'ов из фото)
-        print(f"[INFO] Загрузка Face Recognizer (InsightFace: {model_name})...")
-        self.app = FaceAnalysis(name=model_name)
-        self.app.prepare(ctx_id=-1, det_size=(640, 640))  # CPU
+        # Shared InsightFace app (set by set_app)
+        self.app = None
 
         self.is_loaded = False
-        print("[OK] Face Recognizer инициализирован")
+        print("[OK] Face Recognizer initialized")
+
+    def set_app(self, insightface_app):
+        """
+        Set shared InsightFace app from FaceDetector.
+
+        This avoids loading the model twice — saves ~400MB RAM.
+
+        Args:
+            insightface_app: FaceAnalysis instance from FaceDetector.
+        """
+        self.app = insightface_app
+        print("[OK] Face Recognizer: using shared InsightFace model")
 
     # =========================================================================
-    # ЗАГРУЗКА БАЗЫ УЧЕНИКОВ
+    # LOAD STUDENT DATABASE
     # =========================================================================
 
     def load_training_data(self, force_reload=False):
         """
-        Загрузка базы учеников из фото.
-
-        Для каждого фото:
-        1. Находит лицо
-        2. Получает embedding (512 чисел)
-        3. Сохраняет в память
+        Load student database from photos.
 
         Args:
-            force_reload: Игнорировать кэш и перезагрузить.
+            force_reload: Ignore cache and reload.
 
         Returns:
-            True если успешно загружена хотя бы одна запись.
+            True if at least one record loaded.
         """
-        # Пробуем загрузить из кэша
         if not force_reload and os.path.exists(self.encoding_file):
             try:
                 return self._load_encodings_from_cache()
             except Exception as e:
-                print(f"[WARN] Кэш повреждён, перезагружаем: {e}")
+                print(f"[WARN] Cache corrupted, reloading: {e}")
 
-        print(f"\n[INFO] Загрузка фото из: {self.photos_dir}")
+        print(f"\n[INFO] Loading photos from: {self.photos_dir}")
 
         if not os.path.exists(self.photos_dir):
-            print(f"[ERROR] Папка не найдена: {self.photos_dir}")
-            print("   Создай папку и положи туда фото учеников!")
+            print(f"[ERROR] Folder not found: {self.photos_dir}")
             return False
 
-        # Ищем все фото
-        photo_files = []
+        if self.app is None:
+            print("[ERROR] No InsightFace app! Call set_app() first.")
+            return False
+
+        # Find all photos (use set to dedup on macOS case-insensitive fs)
+        photo_files = set()
         for pattern in ["*.jpg", "*.jpeg", "*.png", "*.JPG", "*.JPEG", "*.PNG"]:
-            photo_files.extend(glob.glob(os.path.join(self.photos_dir, pattern)))
+            for f in glob.glob(os.path.join(self.photos_dir, pattern)):
+                photo_files.add(f)
+
+        photo_files = sorted(photo_files)
 
         if not photo_files:
-            print("[WARN] Фото не найдены!")
-            print(f"   Положи фото в: {self.photos_dir}")
-            print("   Форматы: .jpg, .jpeg, .png")
+            print("[WARN] No photos found!")
             return False
 
-        print(f"   Найдено файлов: {len(photo_files)}\n")
+        print(f"   Found files: {len(photo_files)}\n")
 
-        # Очищаем базу
+        # Clear database
         self.known_names = []
         self.known_encodings = []
         self.known_metadata = []
@@ -127,45 +131,45 @@ class FaceRecognizer:
                 print(f"   [ERROR] {os.path.basename(photo_path)}: {e}")
 
         if success_count == 0:
-            print("\n[ERROR] Не удалось обработать ни одного фото!")
+            print("\n[ERROR] No photos processed!")
             return False
 
         self.is_loaded = True
         self._save_encodings_to_cache()
         self._print_database()
 
-        print(f"\n[OK] База загружена: {success_count} учеников!\n")
+        print(f"\n[OK] Database loaded: {success_count} students!\n")
         return True
 
     def _process_student_photo(self, photo_path):
         """
-        Обработать одно фото ученика: найти лицо, получить embedding.
+        Process one student photo: find face, get embedding.
 
         Args:
-            photo_path: Путь к файлу фото.
+            photo_path: Path to photo file.
 
         Returns:
-            True если лицо найдено и обработано.
+            True if face found and processed.
         """
         filename = os.path.basename(photo_path)
-        name = os.path.splitext(filename)[0]  # "[redacted]" -> "Abdu"
+        name = os.path.splitext(filename)[0]
 
         image = cv2.imread(photo_path)
         if image is None:
-            print(f"   [ERROR] Не могу прочитать: {filename}")
+            print(f"   [ERROR] Cannot read: {filename}")
             return False
 
         faces = self.app.get(image)
 
         if len(faces) == 0:
-            print(f"   [WARN] Лицо не найдено: {filename}")
+            print(f"   [WARN] No face found: {filename}")
             return False
 
         if len(faces) > 1:
-            print(f"   [WARN] Найдено {len(faces)} лиц, беру первое: {filename}")
+            print(f"   [WARN] {len(faces)} faces found, taking first: {filename}")
 
         face = faces[0]
-        embedding = face.embedding  # numpy.ndarray(512,)
+        embedding = face.embedding
 
         self.known_names.append(name)
         self.known_encodings.append(embedding)
@@ -174,42 +178,37 @@ class FaceRecognizer:
             "confidence": float(face.det_score),
         })
 
-        print(f"   [OK] Загружен: {name} (embedding: {len(embedding)} чисел)")
+        print(f"   [OK] Loaded: {name} (embedding: {len(embedding)} nums)")
         return True
 
     # =========================================================================
-    # РАСПОЗНАВАНИЕ
+    # RECOGNITION
     # =========================================================================
 
     def recognize(self, face_image_or_embedding):
         """
-        Распознать лицо — узнать КТО это.
-
-        Принимает либо готовый embedding (от FaceDetector), либо изображение.
-        Для максимальной производительности передавайте embedding напрямую,
-        чтобы не дублировать детекцию.
+        Recognize face — WHO is it?
 
         Args:
             face_image_or_embedding:
-                - numpy.ndarray формы (512,) — готовый embedding
-                - numpy.ndarray формы (H, W, 3) — изображение лица
+                - numpy.ndarray shape (512,) — ready embedding
+                - numpy.ndarray shape (H, W, 3) — face image
 
         Returns:
-            Словарь или None:
+            Dict or None:
                 {
-                    "name": str,          — "Ахмет" или "Unknown"
-                    "confidence": float,  — 0.0 — 1.0
-                    "distance": float,    — косинусное расстояние
-                    "is_known": bool,     — True если recognised
-                    "match_index": int    — индекс в базе или -1
+                    "name": str,
+                    "confidence": float,
+                    "distance": float,
+                    "is_known": bool,
+                    "match_index": int
                 }
         """
         if not self.is_loaded or not self.known_encodings:
-            print("[ERROR] База не загружена! Сначала вызови load_training_data()")
+            print("[ERROR] Database not loaded!")
             return None
 
         try:
-            # Определяем тип входных данных
             embedding = self._resolve_embedding(face_image_or_embedding)
             if embedding is None:
                 return None
@@ -217,27 +216,30 @@ class FaceRecognizer:
             return self._find_best_match(embedding)
 
         except Exception as e:
-            print(f"[ERROR] Ошибка распознавания: {e}")
+            print(f"[ERROR] Recognition error: {e}")
             return None
 
     def _resolve_embedding(self, face_image_or_embedding):
         """
-        Определить, что передано (изображение или embedding), и вернуть embedding.
+        Determine if input is image or embedding, return embedding.
 
         Returns:
-            numpy.ndarray(512,) или None.
+            numpy.ndarray(512,) or None.
         """
         data = face_image_or_embedding
 
         if not isinstance(data, np.ndarray):
             return None
 
-        # 1D массив (512,) — это уже embedding
+        # 1D array (512,) — already an embedding
         if data.ndim == 1:
             return data
 
-        # 2D/3D массив — это изображение
+        # 2D/3D array — an image
         if data.ndim >= 2:
+            if self.app is None:
+                print("[ERROR] No InsightFace app for image processing!")
+                return None
             faces = self.app.get(data)
             if not faces:
                 return None
@@ -246,12 +248,7 @@ class FaceRecognizer:
         return None
 
     def _find_best_match(self, unknown_embedding):
-        """
-        Найти лучшее совпадение среди базы известных лиц.
-
-        Returns:
-            Словарь с результатом распознавания.
-        """
+        """Find best match among known faces."""
         best_distance = float("inf")
         best_idx = -1
 
@@ -280,12 +277,7 @@ class FaceRecognizer:
 
     @staticmethod
     def _cosine_distance(embedding1, embedding2):
-        """
-        Косинусное расстояние между двумя embedding'ами.
-
-        Returns:
-            float: 0 = идентичны, ~0 = похожи, ~2 = совершенно разные.
-        """
+        """Cosine distance between two embeddings."""
         dot_product = np.dot(embedding1, embedding2)
         norm1 = np.linalg.norm(embedding1)
         norm2 = np.linalg.norm(embedding2)
@@ -297,19 +289,11 @@ class FaceRecognizer:
         return 1.0 - cosine_similarity
 
     # =========================================================================
-    # УПРАВЛЕНИЕ БАЗОЙ
+    # DATABASE MANAGEMENT
     # =========================================================================
 
     def get_student_name(self, recognition_result):
-        """
-        Получить отформатированную строку для отображения.
-
-        Args:
-            recognition_result: Словарь от recognize().
-
-        Returns:
-            "Имя (95%)" или "Unknown".
-        """
+        """Get formatted display string."""
         if recognition_result is None:
             return "Unknown"
 
@@ -318,28 +302,23 @@ class FaceRecognizer:
         return f"{name} ({conf:.0f}%)"
 
     def add_student(self, photo_path, name=None):
-        """
-        Добавить нового ученика в базу (без перезагрузки всей базы).
-
-        Args:
-            photo_path: Путь к файлу фото.
-            name: Имя ученика. Если None — берётся из имени файла.
-
-        Returns:
-            True если успешно.
-        """
+        """Add new student to database."""
         if name is None:
             name = os.path.splitext(os.path.basename(photo_path))[0]
 
         try:
+            if self.app is None:
+                print("[ERROR] No InsightFace app!")
+                return False
+
             image = cv2.imread(photo_path)
             if image is None:
-                print(f"[ERROR] Не могу прочитать: {photo_path}")
+                print(f"[ERROR] Cannot read: {photo_path}")
                 return False
 
             faces = self.app.get(image)
             if not faces:
-                print(f"[ERROR] Лицо не найдено: {photo_path}")
+                print(f"[ERROR] No face found: {photo_path}")
                 return False
 
             self.known_names.append(name)
@@ -349,39 +328,31 @@ class FaceRecognizer:
             self._save_encodings_to_cache()
             self.is_loaded = True
 
-            print(f"[OK] Ученик добавлен: {name}")
+            print(f"[OK] Student added: {name}")
             return True
 
         except Exception as e:
-            print(f"[ERROR] Ошибка добавления: {e}")
+            print(f"[ERROR] Add error: {e}")
             return False
 
     def remove_student(self, name):
-        """
-        Удалить ученика из базы.
-
-        Args:
-            name: Имя ученика.
-
-        Returns:
-            True если найден и удалён.
-        """
+        """Remove student from database."""
         if name in self.known_names:
             idx = self.known_names.index(name)
             self.known_names.pop(idx)
             self.known_encodings.pop(idx)
             self.known_metadata.pop(idx)
             self._save_encodings_to_cache()
-            print(f"[OK] Ученик удалён: {name}")
+            print(f"[OK] Student removed: {name}")
             return True
         return False
 
     # =========================================================================
-    # КЭШ
+    # CACHE
     # =========================================================================
 
     def _save_encodings_to_cache(self):
-        """Сохранить embedding'ы в файл для быстрой загрузки."""
+        """Save embeddings to cache file."""
         encoding_dir = os.path.dirname(self.encoding_file)
         if encoding_dir:
             os.makedirs(encoding_dir, exist_ok=True)
@@ -396,7 +367,7 @@ class FaceRecognizer:
             pickle.dump(data, f)
 
     def _load_encodings_from_cache(self):
-        """Загрузить embedding'ы из файла."""
+        """Load embeddings from cache file."""
         with open(self.encoding_file, "rb") as f:
             data = pickle.load(f)
 
@@ -405,150 +376,26 @@ class FaceRecognizer:
         self.known_metadata = data.get("metadata", [])
         self.is_loaded = True
 
-        print(f"[OK] База загружена из кэша: {len(self.known_names)} учеников")
+        print(f"[OK] Database loaded from cache: {len(self.known_names)} students")
         self._print_database()
         return True
 
     # =========================================================================
-    # СТАТИСТИКА И ОТОБРАЖЕНИЕ
+    # DISPLAY
     # =========================================================================
 
     def _print_database(self):
-        """Показать загруженную базу учеников."""
-        print(f"\nБАЗА УЧЕНИКОВ ({len(self.known_names)} человек):")
+        """Show loaded student database."""
+        print(f"\nSTUDENTS DATABASE ({len(self.known_names)} people):")
         print("-" * 40)
         for i, name in enumerate(self.known_names):
             print(f"   {i + 1}. {name}")
         print("-" * 40)
 
     def get_info(self):
-        """Информация о распознавателе."""
+        """Recognizer info."""
         return {
-            "model": f"InsightFace {self.model_name}",
             "total_students": len(self.known_names),
             "threshold": self.threshold,
             "is_loaded": self.is_loaded,
         }
-
-
-# =============================================================================
-# ТЕСТИРОВАНИЕ
-# =============================================================================
-
-def test_face_recognizer():
-    """
-    Тестирование распознавания InsightFace.
-
-    Запуск: python face_recognizer.py
-    """
-    print("\n" + "=" * 60)
-    print("SafeSchool - Face Recognizer Test (InsightFace)")
-    print("=" * 60 + "\n")
-
-    recognizer = FaceRecognizer(
-        photos_dir="data/students_photos/",
-        threshold=0.55,
-    )
-
-    print("Шаг 1: Загрузка базы...\n")
-    if not recognizer.load_training_data():
-        print("\nСоветы:")
-        print("   1. Создай папку: data/students_photos/")
-        print("   2. Положи туда фото:")
-        print("      data/students_photos/[redacted]")
-        print("      data/students_photos/Rahat.jpg")
-        print("   3. Запусти снова!\n")
-        return
-
-    print("Шаг 2: Камера...\n")
-    cam = cv2.VideoCapture(0)
-
-    if not cam.isOpened():
-        print("[ERROR] Не удалось открыть камеру!")
-        return
-
-    print("[OK] Смотри в камеру!")
-    print("   ЗЕЛЁНЫЙ = Узнан")
-    print("   КРАСНЫЙ = Неизвестный")
-    print("   Нажми Q для выхода\n")
-
-    fps_time = time.time()
-    fps_count = 0
-    skip = 0
-
-    while True:
-        ret, frame = cam.read()
-        if not ret:
-            continue
-
-        fps_count += 1
-        now = time.time()
-        if now - fps_time >= 1.0:
-            print(f"\rFPS: {fps_count}", end="")
-            fps_count = 0
-            fps_time = now
-
-        frame = cv2.flip(frame, 1)  # Зеркало
-
-        # Детекция лиц
-        faces = recognizer.app.get(frame)
-        display = frame.copy()
-
-        if faces:
-            skip += 1
-            if skip % 5 != 0:
-                cv2.imshow("InsightFace Recognition", display)
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord("q"):
-                    break
-                continue
-
-            face = faces[0]
-            bbox = face.bbox.astype(int)
-            x1, y1, x2, y2 = bbox
-
-            # Распознаём по embedding
-            result = recognizer.recognize(face.embedding)
-
-            if result and result["is_known"]:
-                name = recognizer.get_student_name(result)
-                color = (0, 255, 0)
-                label = f"RECOGNIZED: {name}"
-                print(f"\r{name}", end="")
-            else:
-                color = (0, 0, 255)
-                label = "UNKNOWN"
-                dist = result["distance"] if result else 0
-                print(f"\rUnknown (dist: {dist:.3f})", end="")
-
-            cv2.rectangle(display, (x1, y1), (x2, y2), color, 3)
-            cv2.rectangle(display, (x1, y2), (x2, y2 + 30), color, -1)
-            cv2.putText(
-                display, label, (x1 + 5, y2 + 22),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2,
-            )
-        else:
-            cv2.putText(
-                display, "No face", (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2,
-            )
-
-        cv2.imshow("InsightFace Recognition", display)
-
-        key = cv2.waitKey(1) & 0xFF
-        if key == ord("q"):
-            break
-
-    cam.release()
-    cv2.destroyAllWindows()
-
-    info = recognizer.get_info()
-    print(f"\nСтатистика:")
-    print(f"   Модель: {info['model']}")
-    print(f"   Учеников в базе: {info['total_students']}")
-    print(f"   Порог: {info['threshold']}")
-    print("[OK] Тест завершён!\n")
-
-
-if __name__ == "__main__":
-    test_face_recognizer()
