@@ -1,11 +1,11 @@
 """
 SafeSchool - Face Detector Module (InsightFace)
 ================================================
-Детекция и распознавание лиц с помощью InsightFace (ArcFace).
+Face detection and recognition using InsightFace (ArcFace).
 
-Модель: buffalo_l (~200MB, скачивается при первом запуске)
-Точность: ~99.5% на LFW
-Скорость: ~50ms на лицо (GPU) / ~200ms (CPU)
+Model: buffalo_l (~200MB, downloads on first run)
+Accuracy: ~99.5% on LFW
+Speed: ~50ms per face (GPU) / ~200ms (CPU)
 """
 
 import cv2
@@ -16,59 +16,65 @@ from insightface.app import FaceAnalysis
 
 class FaceDetector:
     """
-    Класс для детекции и распознавания лиц.
+    Face detection and recognition class.
 
-    Использует InsightFace (ArcFace) - современная нейросеть
-    для извлечения 512-мерных эмбеддингов и сравнения лиц.
+    Uses InsightFace (ArcFace) - modern neural network
+    for extracting 512-dimensional embeddings and comparing faces.
     """
 
     def __init__(self, model_name="buffalo_l", cpu=True, tolerance=0.55):
         """
-        Инициализация детектора лиц InsightFace.
+        Initialize InsightFace face detector.
 
         Args:
-            model_name: Название модели.
-                - "buffalo_l" — большая, точная (рекомендуется)
-                - "buffalo_sc" — маленькая, быстрая
-            cpu: Использовать CPU (True для MacBook без GPU).
-            tolerance: Порог сходства для сравнения лиц (0.3-0.7).
-                Меньше = строже, больше = мягче.
+            model_name: Model name.
+                - "buffalo_l" — large, accurate (recommended)
+                - "buffalo_sc" — small, fast
+            cpu: Use CPU (True for MacBook without GPU).
+            tolerance: Similarity threshold for face comparison (0.3-0.7).
+                Lower = stricter, higher = more lenient.
         """
         self.model_name = model_name
         self.tolerance = tolerance
         self.detection_count = 0
 
-        print(f"[INFO] Загрузка модели InsightFace: {model_name}...")
+        print(f"[INFO] Loading InsightFace model: {model_name}...")
 
-        # Создаём анализатор лиц
+        # Create face analyzer
         self.app = FaceAnalysis(name=model_name)
 
-        # Загружаем веса (~200MB при первом запуске)
+        # Load weights (~200MB on first run)
         if cpu:
-            self.app.prepare(ctx_id=-1, det_size=(640, 640))  # CPU — высокий размер для точности
+            self.app.prepare(ctx_id=-1, det_size=(640, 640))  # CPU — high resolution for accuracy
         else:
             self.app.prepare(ctx_id=0, det_size=(640, 640))  # GPU
 
-        print("[OK] Face Detector (InsightFace) инициализирован")
+        print("[OK] Face Detector (InsightFace) initialized")
 
     def detect(self, frame):
         """
-        Найти все лица на кадре.
+        Find all faces in frame.
 
         Args:
-            frame: Кадр с камеры (numpy.ndarray, BGR формат).
+            frame: Camera frame (numpy.ndarray, BGR format).
 
         Returns:
-            Список объектов Face (InsightFace). Каждый объект содержит:
-                - bbox [x1, y1, x2, y2] — координаты рамки
-                - embedding (512 чисел) — цифровой отпечаток лица
-                - det_score — уверенность детекции (0-1)
-                - age, gender_5, gender — возраст и пол
+            List of Face objects (InsightFace). Each contains:
+                - bbox [x1, y1, x2, y2] — bounding box coordinates
+                - embedding (512 numbers) — digital face fingerprint
+                - det_score — detection confidence (0-1)
+                - age, gender_5, gender — age and gender
         """
         if frame is None:
             return []
 
         faces = self.app.get(frame)
+
+        # DEBUG — remove later
+        if not faces:
+            print("\r[NO FACE] searching...", end="", flush=True)
+        else:
+            print(f"\r[FACE FOUND] count={len(faces)}, score={faces[0].det_score:.2f}", end="", flush=True)
 
         if faces:
             self.detection_count += len(faces)
@@ -77,19 +83,19 @@ class FaceDetector:
 
     def detect_single_face(self, frame):
         """
-        Найти ОДНО самое большое лицо на кадре.
+        Find the ONE largest face in frame.
 
         Args:
-            frame: Кадр (numpy.ndarray).
+            frame: Frame (numpy.ndarray).
 
         Returns:
-            Face объект или None, если лиц нет.
+            Face object or None if no faces found.
         """
         faces = self.detect(frame)
         if not faces:
             return None
 
-        # Берём лицо с максимальной площадью рамки
+        # Take face with largest bounding box area
         return max(
             faces,
             key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]),
@@ -97,13 +103,13 @@ class FaceDetector:
 
     def get_embedding(self, face):
         """
-        Получить embedding (цифровой отпечаток) лица.
+        Get embedding (digital fingerprint) of a face.
 
         Args:
-            face: Face объект от detect().
+            face: Face object from detect().
 
         Returns:
-            numpy.ndarray: Массив из 512 чисел (float32) или None.
+            numpy.ndarray: Array of 512 numbers (float32) or None.
         """
         if face is None:
             return None
@@ -112,13 +118,13 @@ class FaceDetector:
 
     def get_all_embeddings(self, frame):
         """
-        Получить embeddings всех лиц на кадре.
+        Get embeddings of all faces in frame.
 
         Args:
-            frame: Кадр (numpy.ndarray).
+            frame: Frame (numpy.ndarray).
 
         Returns:
-            Кортеж (list_of_faces, list_of_embeddings).
+            Tuple (list_of_faces, list_of_embeddings).
         """
         faces = self.detect(frame)
         embeddings = [face.embedding for face in faces]
@@ -127,16 +133,16 @@ class FaceDetector:
 
     def compare_faces(self, embedding1, embedding2):
         """
-        Сравнить два лица по их embedding'ам через косинусное расстояние.
+        Compare two faces by their embeddings using cosine distance.
 
         Args:
-            embedding1: Отпечаток первого лица (512 чисел).
-            embedding2: Отпечаток второго лица (512 чисел).
+            embedding1: First face embedding (512 numbers).
+            embedding2: Second face embedding (512 numbers).
 
         Returns:
-            Кортеж (is_match, distance).
-                - is_match (bool): True, если это один человек.
-                - distance (float): Косинусное расстояние (0 = идентичны, 2 = разные).
+            Tuple (is_match, distance).
+                - is_match (bool): True if same person.
+                - distance (float): Cosine distance (0 = identical, 2 = different).
         """
         dot_product = np.dot(embedding1, embedding2)
         norm1 = np.linalg.norm(embedding1)
@@ -151,19 +157,19 @@ class FaceDetector:
 
     def find_best_match(self, unknown_embedding, known_encodings, known_names):
         """
-        Найти лучшее совпадение среди известных лиц.
+        Find best match among known faces.
 
         Args:
-            unknown_embedding: Embedding неизвестного лица (512 чисел).
-            known_encodings: Список известных embedding'ов.
-            known_names: Список имён (параллельно с known_encodings).
+            unknown_embedding: Unknown face embedding (512 numbers).
+            known_encodings: List of known embeddings.
+            known_names: List of names (parallel with known_encodings).
 
         Returns:
-            Словарь:
-                - found (bool): Найдено ли совпадение.
-                - name (str): Имя или "Unknown".
-                - distance (float): Расстояние до лучшего совпадения.
-                - confidence (float): Уверенность (0-1).
+            Dict:
+                - found (bool): Match found.
+                - name (str): Name or "Unknown".
+                - distance (float): Distance to best match.
+                - confidence (float): Confidence (0-1).
         """
         if not known_encodings:
             return {
@@ -201,14 +207,14 @@ class FaceDetector:
 
     def get_face_image(self, frame, face):
         """
-        Вырезать область лица из кадра (с отступом 10%).
+        Crop face region from frame (with 10% padding).
 
         Args:
-            frame: Полный кадр (numpy.ndarray).
-            face: Face объект от detect().
+            frame: Full frame (numpy.ndarray).
+            face: Face object from detect().
 
         Returns:
-            numpy.ndarray: Обрезанное изображение лица или None.
+            numpy.ndarray: Cropped face image or None.
         """
         if face is None or frame is None:
             return None
@@ -216,7 +222,7 @@ class FaceDetector:
         bbox = face.bbox.astype(int)
         x1, y1, x2, y2 = bbox
 
-        # Отступ 10% вокруг лица
+        # 10% padding around face
         padding_x = int((x2 - x1) * 0.1)
         padding_y = int((y2 - y1) * 0.1)
 
@@ -230,16 +236,15 @@ class FaceDetector:
 
     def draw_detections(self, frame, faces, recognitions=None):
         """
-        Нарисовать рамки вокруг лиц с именами и уверенностью.
+        Draw bounding boxes around faces with names and confidence.
 
         Args:
-            frame: Кадр (numpy.ndarray).
-            faces: Список Face объектов.
-            recognitions: Список словарей с результатами распознавания
-                (опционально). Каждый: {"name": str, "confidence": float, "found": bool}.
+            frame: Frame (numpy.ndarray).
+            faces: List of Face objects.
+            recognitions: List of recognition result dicts (optional).
 
         Returns:
-            numpy.ndarray: Кадр с нарисованными рамками.
+            numpy.ndarray: Frame with drawn boxes.
         """
         display = frame.copy()
 
@@ -247,16 +252,15 @@ class FaceDetector:
             bbox = face.bbox.astype(int)
             x1, y1, x2, y2 = bbox
 
-            # Определяем имя, цвет и уверенность
             if recognitions and i < len(recognitions):
                 rec = recognitions[i]
                 name = rec.get("name", f"Face #{i + 1}")
                 conf = rec.get("confidence", face.det_score)
 
                 if rec.get("found"):
-                    color = (0, 255, 0)    # Зелёный = известный
+                    color = (0, 255, 0)
                 else:
-                    color = (0, 0, 255)    # Красный = неизвестный
+                    color = (0, 0, 255)
             else:
                 name = f"Face #{i + 1}"
                 conf = face.det_score
@@ -264,10 +268,8 @@ class FaceDetector:
 
             label = f"{name} ({conf:.0%})"
 
-            # Рамка
             cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
 
-            # Фон для текста
             text_y = y1 - 10 if y1 > 30 else y2 + 20
             (text_w, text_h), _ = cv2.getTextSize(
                 label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2
@@ -280,7 +282,6 @@ class FaceDetector:
                 -1,
             )
 
-            # Текст
             cv2.putText(
                 display,
                 label,
@@ -291,7 +292,6 @@ class FaceDetector:
                 2,
             )
 
-        # Счётчик лиц
         cv2.putText(
             display,
             f"Faces: {len(faces)}",
@@ -305,7 +305,7 @@ class FaceDetector:
         return display
 
     def get_info(self):
-        """Получить статистику детектора."""
+        """Get detector statistics."""
         return {
             "model": self.model_name,
             "tolerance": self.tolerance,
@@ -316,9 +316,9 @@ class FaceDetector:
 
 def test_face_detector():
     """
-    Тестирование InsightFace детектора.
+    Test InsightFace detector.
 
-    Запуск: python face_detector.py
+    Run: python face_detector.py
     """
     import sys
 
@@ -330,23 +330,21 @@ def test_face_detector():
 
     cam = cv2.VideoCapture(0)
     if not cam.isOpened():
-        print("[ERROR] Не удалось открыть камеру!")
+        print("[ERROR] Cannot open camera!")
         sys.exit(1)
 
-    print("[OK] Смотри в камеру! InsightFace ищет твоё лицо...")
-    print("   ЗЕЛЁНАЯ рамка = лицо найдено")
-    print("   RED рамка = неизвестный (нет в базе)")
-    print("   Нажми Q для выхода\n")
+    print("[OK] Look at camera! InsightFace is searching...")
+    print("   GREEN box = face found")
+    print("   RED box = unknown (not in database)")
+    print("   Press Q to quit\n")
 
     while True:
         ret, frame = cam.read()
         if not ret:
             continue
 
-        # Зеркалим (селфи-режим)
         frame = cv2.flip(frame, 1)
 
-        # Детектируем лица
         faces = detector.detect(frame)
 
         if faces:
@@ -355,9 +353,9 @@ def test_face_detector():
             face = faces[0]
             embedding = detector.get_embedding(face)
             print(
-                f"\rЛиц найдено: {len(faces)} | "
-                f"Embedding размер: {len(embedding)} | "
-                f"Уверенность: {face.det_score:.2f}",
+                f"\rFaces found: {len(faces)} | "
+                f"Embedding size: {len(embedding)} | "
+                f"Confidence: {face.det_score:.2f}",
                 end="",
             )
         else:
@@ -382,11 +380,11 @@ def test_face_detector():
     cv2.destroyAllWindows()
 
     info = detector.get_info()
-    print(f"\nСтатистика:")
-    print(f"   Модель: {info['model']}")
-    print(f"   Порог: {info['tolerance']}")
-    print(f"   Всего детекций: {info['total_detections']}")
-    print("[OK] Тест завершён!\n")
+    print(f"\nStats:")
+    print(f"   Model: {info['model']}")
+    print(f"   Threshold: {info['tolerance']}")
+    print(f"   Total detections: {info['total_detections']}")
+    print("[OK] Test complete!\n")
 
 
 if __name__ == "__main__":
