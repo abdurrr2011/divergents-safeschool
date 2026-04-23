@@ -1,100 +1,20 @@
 """
 SafeSchool - Main Module
 ==========================
-Главный файл системы. Соединяет все модули в одну цепочку:
+Camera -> Face Detection -> Recognition -> Zone Check -> Notification
 
-    Камера → Детекция лиц → Распознавание → Определение прохода → Уведомление
-
-Автор: Абдурахман
-Школа: Divergents Leadership School
-Город: Усть-Каменогорск
-
-Архитектура (одна камера — два прохода):
-
-    Камера (camera_manager)
-        ↓
-    Детекция лиц (face_detector)
-        ↓
-    Распознавание: кто это? (face_recognizer)
-        ↓
-    Через какой проход? (zone_checker)
-        ↓
-    Формирование алерта (alert_system)
-        ↓
-    Уведомление охраннику (notification)
+Author: Abdurakhman
+School: Divergents Leadership School
 """
 
 import sys
 import os
 import time
 
-# Добавляем папку проекта в путь
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
-
-# ===================== РУССКИЙ ТЕКСТ В OPENCV =====================
-# cv2.putText НЕ поддерживает кириллицу.
-# Поэтому используем Pillow (PIL) для русского текста.
-
-# Путь к шрифту с кириллицей (ищем в системе)
-_FONT_PATH = None
-_FONT_SEARCH = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/System/Library/Fonts/SFNSText.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-]
-for _f in _FONT_SEARCH:
-    if os.path.exists(_f):
-        _FONT_PATH = _f
-        break
-
-
-def put_text(frame, text, pos, font_size=24, color=(255, 255, 255), bg_color=None):
-    """
-    Нарисовать русский текст на кадре (BGR numpy array).
-
-    Args:
-        frame: Кадр (numpy.ndarray, BGR).
-        text: Текст (поддерживает кириллицу).
-        pos: Позиция (x, y) — левый верхний угол.
-        font_size: Размер шрифта в пикселях.
-        color: Цвет текста (R, G, B) для PIL.
-        bg_color: Фон за текстом (R, G, B) или None.
-    """
-    x, y = pos
-
-    # Конвертируем BGR (OpenCV) → RGB (PIL)
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    pil_img = Image.fromarray(frame_rgb)
-    draw = ImageDraw.Draw(pil_img)
-
-    # Загружаем шрифт
-    try:
-        font = ImageFont.truetype(_FONT_PATH, font_size) if _FONT_PATH else ImageFont.load_default()
-    except Exception:
-        font = ImageFont.load_default()
-
-    # Если нужен фон — рисуем прямоугольник
-    if bg_color is not None:
-        bbox = draw.textbbox((x, y), text, font=font)
-        padding = 4
-        draw.rectangle(
-            [bbox[0] - padding, bbox[1] - padding, bbox[2] + padding, bbox[3] + padding],
-            fill=bg_color,
-        )
-
-    # Рисуем текст
-    draw.text((x, y), text, font=font, fill=color)
-
-    # Конвертируем обратно RGB → BGR
-    frame_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-    frame[:] = frame_bgr
 
 from config import (
     CAMERAS, DATABASE, TELEGRAM, FACE_RECOGNITION,
@@ -112,29 +32,29 @@ from database import Database
 
 class SafeSchoolApp:
     """
-    Главное приложение SafeSchool.
+    Main SafeSchool application.
 
-    Запускает камеру, детектирует и распознаёт лица,
-    определяет через какой проход прошёл человек,
-    и отправляет уведомление охраннику.
+    Runs camera, detects and recognizes faces,
+    determines which passage person walked through,
+    and sends notification to security guard.
     """
 
     def __init__(self):
-        """Инициализация всех модулей."""
+        """Initialize all modules."""
         print("\n" + "=" * 60)
         print(f"SafeSchool v{SYSTEM['version']}")
         print(f"{SYSTEM['school_name']}, {SYSTEM['city']}")
         print("=" * 60 + "\n")
 
-        # 1. Создаём папки
+        # 1. Create directories
         ensure_directories()
 
-        # 2. База данных
-        print("[1/6] База данных...")
+        # 2. Database
+        print("[1/7] Database...")
         self.database = Database(db_path=get_database_path())
 
-        # 3. Камера
-        print("\n[2/6] Камера...")
+        # 3. Camera
+        print("\n[2/7] Camera...")
         camera_cfg = CAMERAS.get("webcam", {})
         self.camera = CameraManager(
             source=camera_cfg.get("source", 0),
@@ -143,16 +63,16 @@ class SafeSchoolApp:
             mirror=camera_cfg.get("mirror", True),
         )
 
-        # 4. Детекция лиц
-        print("\n[3/6] Детекция лиц...")
+        # 4. Face Detection
+        print("\n[3/7] Face Detection...")
         self.detector = FaceDetector(
             model_name=FACE_RECOGNITION.get("model_name", "buffalo_l"),
             cpu=True,
             tolerance=FACE_RECOGNITION.get("tolerance", 0.55),
         )
 
-        # 5. Распознавание лиц (загрузка базы учеников)
-        print("\n[4/6] Распознавание лиц...")
+        # 5. Face Recognition (load student database)
+        print("\n[4/7] Face Recognition...")
         self.recognizer = FaceRecognizer(
             photos_dir=FACE_RECOGNITION.get("photos_dir", "data/students_photos/"),
             model_name=FACE_RECOGNITION.get("model_name", "buffalo_l"),
@@ -161,72 +81,70 @@ class SafeSchoolApp:
         )
         self.recognizer.load_training_data()
 
-        # 6. Zone Checker (одна камера — два прохода)
-        print("\n[5/6] Zone Checker...")
+        # 6. Zone Checker (one camera — two passages)
+        print("\n[5/7] Zone Checker...")
         self.zone_checker = ZoneChecker(
             passages_config=PASSAGES,
             cooldowns_config=COOLDOWNS,
         )
 
         # 7. Alert System
-        print("\n[5/6] Alert System...")
+        print("\n[6/7] Alert System...")
         self.alert_system = AlertSystem(
             database=self.database,
             school_name=SYSTEM.get("school_name", "SafeSchool"),
         )
 
-        # 8. Уведомления (Telegram)
-        print("\n[6/6] Уведомления...")
+        # 8. Notifications (Telegram)
+        print("\n[7/7] Notifications...")
         self.notifier = NotificationManager(
             bot_token=TELEGRAM.get("bot_token", ""),
             chat_id=TELEGRAM.get("chat_id", ""),
             enabled=TELEGRAM.get("enabled", False),
         )
 
-        # Настройки UI
+        # UI settings
         self.ui_config = UI_CONFIG
         self.colors = UI_CONFIG.get("colors", {})
 
-        # Статистика сессии
+        # Session stats
         self.session_start = time.time()
         self.detections_count = 0
         self.notifications_count = 0
 
         print("\n" + "=" * 60)
-        print("[OK] Все модули загружены!")
+        print("[OK] All modules loaded!")
         print("=" * 60 + "\n")
 
     def run(self):
         """
-        Главный цикл приложения.
+        Main application loop.
 
-        Один кадр обрабатывается так:
-        1. Читаем кадр с камеры
-        2. Детектируем все лица
-        3. Для каждого лица:
-           a. Распознаём (кто это?)
-           b. Определяем проход (Проход 1 или Проход 2)
-           c. Формируем алерт
-           d. Отправляем уведомление
-        4. Рисуем UI и показываем
+        Each frame is processed like this:
+        1. Read frame from camera
+        2. Detect all faces
+        3. For each face:
+           a. Recognize (who is it?)
+           b. Determine passage (Passage 1 or Passage 2)
+           c. Form alert
+           d. Send notification
+        4. Draw UI and show
         """
-        # Открываем камеру
+        # Open camera
         if not self.camera.start():
-            print("[ERROR] Не удалось запустить камеру!")
-            print("        Проверь что камера подключена.")
+            print("[ERROR] Camera failed to start!")
+            print("        Check that camera is connected.")
             return
 
-        window_name = UI_CONFIG.get("window_name", "SafeSchool")
-        print(f"[OK] Камера запущена! Окно: '{window_name}'")
-        print("     Нажми Q = выход, S = скриншот, I = статистика\n")
+        window_name = UI_CONFIG.get("window_name", "SafeSchool v1.0")
+        print(f"[OK] Camera started! Window: '{window_name}'")
+        print("     Press Q = quit, S = screenshot, I = stats\n")
 
-        # Счётчик для пропуска кадров (производительность)
-        process_every = 2  # Обрабатываем каждый 2-й кадр
         frame_skip = 0
 
         try:
             while True:
-                # 1. Читаем кадр
+                # 1. Read frame
                 frame = self.camera.get_frame()
                 if frame is None:
                     continue
@@ -234,26 +152,26 @@ class SafeSchoolApp:
                 frame_skip += 1
                 display = frame.copy()
 
-                # 2. Детекция лиц (каждый N-й кадр для производительности)
+                # 2. Detect faces (every 2nd frame for performance)
                 faces = []
                 try:
-                    if frame_skip % process_every == 0:
+                    if frame_skip % 2 == 0:
                         faces = self.detector.detect(frame)
                 except Exception as e:
-                    print(f"[ERROR] Детекция лиц: {e}")
+                    print(f"\n[ERROR] Face detection: {e}")
                     faces = []
 
-                # 3. Обрабатываем каждое найденное лицо
+                # 3. Process each found face
                 if faces:
                     try:
                         self._process_faces(faces, frame)
                     except Exception as e:
-                        print(f"[ERROR] Обработка лиц: {e}")
+                        print(f"\n[ERROR] Processing faces: {e}")
 
-                    # Рисуем рамки
+                    # Draw face boxes
                     display = self._draw_faces(display, faces)
                 else:
-                    # Нет лиц — проверяем движение (для неизвестных)
+                    # No faces — check motion (for unknown persons)
                     try:
                         zone_result = self.zone_checker.check(frame=frame)
                         if zone_result.get("alert"):
@@ -262,18 +180,18 @@ class SafeSchoolApp:
                                 self.notifier.send_alert(alert_data)
                                 self.notifications_count += 1
                     except Exception as e:
-                        print(f"[ERROR] ZoneChecker: {e}")
+                        print(f"\n[ERROR] ZoneChecker: {e}")
 
-                # 4. Рисуем UI
+                # 4. Draw UI
                 display = self._draw_ui(display, len(faces))
 
-                # 5. Рисуем зоны проходов
+                # 5. Draw passage zones
                 display = self.zone_checker.draw_overlay(display, {"alert": False})
 
-                # 6. Показываем
+                # 6. Show
                 cv2.imshow(window_name, display)
 
-                # 7. Клавиши
+                # 7. Keys
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q"):
                     break
@@ -283,35 +201,35 @@ class SafeSchoolApp:
                     self._print_statistics()
 
         except KeyboardInterrupt:
-            print("\n[INFO] Остановлено пользователем (Ctrl+C)")
+            print("\n[INFO] Stopped by user (Ctrl+C)")
 
         finally:
             self._shutdown()
 
     def _process_faces(self, faces, frame):
         """
-        Обработать все найденные лица на кадре.
+        Process all found faces in frame.
 
         Args:
-            faces: Список Face объектов от FaceDetector.
-            frame: Кадр.
+            faces: List of Face objects from FaceDetector.
+            frame: Frame.
         """
         for face in faces:
             try:
-                # Получаем bbox
+                # Get bbox
                 if not hasattr(face, 'bbox'):
                     continue
                 face_bbox = face.bbox.tolist()
 
-                # Получаем embedding
+                # Get embedding
                 embedding = getattr(face, 'embedding', None)
                 if embedding is None:
                     continue
 
-                # Распознаём кто это
+                # Recognize who is it
                 recognition = self.recognizer.recognize(embedding)
 
-                # Определяем через какой проход
+                # Determine passage
                 zone_result = self.zone_checker.check(
                     frame=frame,
                     face_result=recognition,
@@ -323,29 +241,29 @@ class SafeSchoolApp:
 
                 self.detections_count += 1
 
-                # Формируем алерт
+                # Form alert
                 alert_data = self.alert_system.process(
                     zone_result=zone_result,
                     face_result=recognition,
                 )
 
-                # Отправляем уведомление
+                # Send notification
                 if alert_data.get("send"):
                     self.notifier.send_alert(alert_data)
                     self.notifications_count += 1
 
-                # Рисуем рамку с результатом
+                # Draw result on frame
                 self._draw_face_result(frame, face, recognition, zone_result)
 
             except Exception as e:
-                print(f"[ERROR] Обработка одного лица: {e}")
+                print(f"\n[ERROR] Single face processing: {e}")
 
     def _draw_face_result(self, frame, face, recognition, zone_result):
-        """Нарисовать рамку и информацию об одном лице."""
+        """Draw box and info for one face."""
         bbox = face.bbox.astype(int)
         x1, y1, x2, y2 = bbox
 
-        # Цвет рамки
+        # Box color
         if recognition and recognition.get("is_known"):
             color = self.colors.get("face_box", (0, 255, 0))
             name = recognition.get("name", "Unknown")
@@ -355,15 +273,15 @@ class SafeSchoolApp:
             color = self.colors.get("unknown_person", (0, 0, 255))
             label = "Unknown"
 
-        # Добавляем название прохода
+        # Add passage name
         passage = zone_result.get("passage_name", "")
         if passage:
             label = f"{label} | {passage}"
 
-        # Рамка
+        # Box
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
 
-        # Фон для текста
+        # Text background
         (text_w, text_h), _ = cv2.getTextSize(
             label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
         )
@@ -376,79 +294,78 @@ class SafeSchoolApp:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
     def _draw_faces(self, display, faces):
-        """Нарисовать рамки всех лиц (базовые, без результатов)."""
-        return display  # Уже нарисовано в _draw_face_result
+        """Draw boxes for all faces (basic, no results)."""
+        return display  # Already drawn in _draw_face_result
 
     def _draw_ui(self, display, face_count):
-        """Нарисовать интерфейс: FPS, счётчики, инфо."""
+        """Draw UI: FPS, counters, info."""
         h, w = display.shape[:2]
 
-        # Тёмная панель сверху
+        # Dark top panel
         cv2.rectangle(display, (0, 0), (w, 45), (0, 0, 0), -1)
 
         # FPS
         fps = self.camera.fps
-        put_text(display, f"FPS: {fps:.1f}", (10, 10),
-                 font_size=22, color=(0, 255, 0))
+        cv2.putText(display, f"FPS: {fps:.1f}", (10, 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
-        # Лица
-        put_text(display, f"Faces: {face_count}", (170, 10),
-                 font_size=22, color=(0, 255, 255))
+        # Faces
+        cv2.putText(display, f"Faces: {face_count}", (170, 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
 
-        # Уведомления
-        put_text(display, f"Alerts: {self.notifications_count}", (350, 10),
-                 font_size=22, color=(0, 165, 255))
+        # Alerts
+        cv2.putText(display, f"Alerts: {self.notifications_count}", (350, 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
 
-        # Школа
+        # School name
         school = SYSTEM.get("school_name", "")
-        put_text(display, school, (w - 350, 10),
-                 font_size=20, color=(200, 200, 200))
+        cv2.putText(display, school, (w - 350, 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
 
         return display
 
     def _print_statistics(self):
-        """Вывести статистику сессии."""
+        """Print session statistics."""
         elapsed = time.time() - self.session_start
         minutes = elapsed / 60
 
         print("\n" + "=" * 40)
-        print("SafeSchool — Статистика сессии")
+        print("SafeSchool - Session Stats")
         print("=" * 40)
-        print(f"  Время работы:     {minutes:.1f} мин")
-        print(f"  FPS:              {self.camera.fps:.1f}")
-        print(f"  Всего кадров:     {self.camera.frame_count}")
-        print(f"  Детекций:         {self.detections_count}")
-        print(f"  Уведомлений:      {self.notifications_count}")
-        print(f"  Учеников в базе:  {len(self.recognizer.known_names)}")
+        print(f"  Uptime:        {minutes:.1f} min")
+        print(f"  FPS:           {self.camera.fps:.1f}")
+        print(f"  Frames:        {self.camera.frame_count}")
+        print(f"  Detections:    {self.detections_count}")
+        print(f"  Notifications: {self.notifications_count}")
+        print(f"  Students DB:   {len(self.recognizer.known_names)}")
         print("=" * 40 + "\n")
 
-        # Статистика БД
         if self.database:
             self.database.print_statistics()
 
     def _shutdown(self):
-        """Корректное завершение работы."""
-        print("\n[INFO] Завершение работы...")
+        """Clean shutdown."""
+        print("\n[INFO] Shutting down...")
 
         self.camera.stop()
         cv2.destroyAllWindows()
 
-        # Сначала статистика (БД ещё открыта!)
+        # Stats first (DB still open!)
         self._print_statistics()
 
-        # Потом закрываем БД
+        # Then close DB
         if self.database:
             self.database.close()
 
-        print("[OK] SafeSchool остановлен\n")
+        print("[OK] SafeSchool stopped\n")
 
 
 # =============================================================================
-# ЗАПУСК
+# RUN
 # =============================================================================
 
 def main():
-    """Точка входа в систему."""
+    """Entry point."""
     app = SafeSchoolApp()
     app.run()
 

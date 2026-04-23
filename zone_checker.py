@@ -1,136 +1,84 @@
 """
 SafeSchool - Zone Checker
 ===========================
-Одна камера снимает ДВА прохода.
-Определяет через КАКОЙ проход прошёл человек (Проход 1 или Проход 2).
+One camera watches TWO passages.
+Detects WHICH passage a person walked through.
 
-Автор: Абдурахман
+Author: Abdurakhman
 
-Логика:
-    Кадр делится горизонтальной линией на две зоны:
-        - ВЫШЕ линии = Проход 1 (Главный проход)
-        - НИЖЕ линии = Проход 2 (Второй проход)
+Logic:
+    Frame is divided by a horizontal line into two zones:
+        - ABOVE line = Passage 1 (Main Passage)
+        - BELOW line = Passage 2 (Second Passage)
 
-    При обнаружении лица/движения:
-    1. Определяем Y-координату лица/движения
-    2. Сравниваем с линией разделения
-    3. Если выше = Проход 1, ниже = Проход 2
+    When face/motion detected:
+    1. Get Y-coordinate of face/motion
+    2. Compare with dividing line
+    3. If above = Passage 1, below = Passage 2
 """
 
-import os
 import time
 from datetime import datetime
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
-
-# ===================== РУССКИЙ ТЕКСТ В OPENCV =====================
-_FONT_PATH = None
-_FONT_SEARCH = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/System/Library/Fonts/SFNSText.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-]
-for _f in _FONT_SEARCH:
-    if os.path.exists(_f):
-        _FONT_PATH = _f
-        break
-
-
-def put_text(frame, text, pos, font_size=24, color=(255, 255, 255), bg_color=None):
-    """Нарисовать текст с кириллицей на кадре OpenCV."""
-    x, y = pos
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    pil_img = Image.fromarray(frame_rgb)
-    draw = ImageDraw.Draw(pil_img)
-
-    try:
-        font = ImageFont.truetype(_FONT_PATH, font_size) if _FONT_PATH else ImageFont.load_default()
-    except Exception:
-        font = ImageFont.load_default()
-
-    if bg_color is not None:
-        bbox = draw.textbbox((x, y), text, font=font)
-        padding = 4
-        draw.rectangle(
-            [bbox[0] - padding, bbox[1] - padding, bbox[2] + padding, bbox[3] + padding],
-            fill=bg_color,
-        )
-
-    draw.text((x, y), text, font=font, fill=color)
-    frame_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-    frame[:] = frame_bgr
 
 
 class ZoneChecker:
     """
-    Определяет через какой проход прошёл человек.
+    Determines which passage a person walked through.
 
-    Одна камера → кадр делится на 2 зоны по Y-координате.
+    One camera -> frame divided into 2 zones by Y-coordinate.
     """
 
     def __init__(self, passages_config=None, cooldowns_config=None):
         """
         Args:
-            passages_config: Словарь из config.PASSAGES.
-                {
-                    "passage_1": {"name": "...", "line_y_percent": 50, ...},
-                    "passage_2": {"name": "...", "line_y_percent": 50, ...},
-                }
-            cooldowns_config: Словарь из config.COOLDOWNS.
-                {"student_seconds": 30, "unknown_seconds": 15}
+            passages_config: Dict from config.PASSAGES.
+            cooldowns_config: Dict from config.COOLDOWNS.
         """
-        # Настройки проходов
         self.passage_1 = (passages_config or {}).get("passage_1", {})
         self.passage_2 = (passages_config or {}).get("passage_2", {})
 
-        self.passage_1_name = self.passage_1.get("name", "Главный проход")
-        self.passage_2_name = self.passage_2.get("name", "Второй проход")
+        self.passage_1_name = self.passage_1.get("name", "Main Passage")
+        self.passage_2_name = self.passage_2.get("name", "Second Passage")
 
-        # Линия разделения (в % от высоты кадра)
+        # Dividing line (% of frame height)
         self.line_y_percent = self.passage_1.get("line_y_percent", 50)
 
-        # Кулдауны
+        # Cooldowns
         cooldowns = cooldowns_config or {}
         self.student_cooldown = cooldowns.get("student_seconds", 30)
         self.unknown_cooldown = cooldowns.get("unknown_seconds", 15)
         self.cooldowns = {}
 
-        # Предыдущий кадр для детекции движения
+        # Previous frame for motion detection
         self.prev_frame_gray = None
 
-        print(f"[OK] ZoneChecker готов ({self.passage_1_name} + {self.passage_2_name})")
+        print(f"[OK] ZoneChecker ready ({self.passage_1_name} + {self.passage_2_name})")
 
     # =========================================================================
-    # ОПРЕДЕЛЕНИЕ ПРОХОДА
+    # PASSAGE DETECTION
     # =========================================================================
 
     def detect_passage(self, face_bbox=None, motion_center=None, frame_height=720):
         """
-        Определить через какой проход прошёл человек.
+        Determine which passage person walked through.
 
-        Приоритет: face_bbox (точнее) > motion_center.
+        Priority: face_bbox (more accurate) > motion_center.
 
         Args:
-            face_bbox: Рамка лица [x1, y1, x2, y2] или None.
-            motion_center: Центр движения (x, y) или None.
-            frame_height: Высота кадра в пикселях.
+            face_bbox: Face box [x1, y1, x2, y2] or None.
+            motion_center: Motion center (x, y) or None.
+            frame_height: Frame height in pixels.
 
         Returns:
-            Словарь:
-                - passage_id: "passage_1" или "passage_2"
-                - passage_name: Название прохода
-                - center_y: Y-координата (пиксели)
-                - method: "face" или "motion"
+            Dict with passage_id, passage_name, center_y, method.
         """
         center_y = None
         method = None
 
-        # Приоритет: лицо (точнее чем движение)
+        # Priority: face (more accurate than motion)
         if face_bbox is not None:
             x1, y1, x2, y2 = face_bbox
             center_y = (y1 + y2) / 2
@@ -143,15 +91,15 @@ class ZoneChecker:
         if center_y is None:
             return {
                 "passage_id": None,
-                "passage_name": "Неизвестно",
+                "passage_name": "Unknown",
                 "center_y": None,
                 "method": None,
             }
 
-        # Линия разделения в пикселях
+        # Dividing line in pixels
         line_y = frame_height * (self.line_y_percent / 100.0)
 
-        # ВЫШЕ линии = Проход 1, НИЖЕ = Проход 2
+        # ABOVE line = Passage 1, BELOW = Passage 2
         if center_y < line_y:
             passage_id = "passage_1"
             passage_name = self.passage_1_name
@@ -167,46 +115,34 @@ class ZoneChecker:
         }
 
     # =========================================================================
-    # ГЛАВНАЯ ФУНКЦИЯ
+    # MAIN CHECK FUNCTION
     # =========================================================================
 
     def check(self, frame=None, face_result=None, face_bbox=None,
               camera_id="main"):
         """
-        Главная функция проверки.
+        Main check function.
 
         Args:
-            frame: Кадр с камеры (numpy.ndarray, BGR).
-            face_result: Словарь от FaceRecognizer:
-                {"name": str, "confidence": float, "is_known": bool}
-            face_bbox: Рамка лица [x1, y1, x2, y2] или None.
-            camera_id: Идентификатор камеры.
+            frame: Camera frame (numpy.ndarray, BGR).
+            face_result: Dict from FaceRecognizer.
+            face_bbox: Face box [x1, y1, x2, y2] or None.
+            camera_id: Camera ID.
 
         Returns:
-            Словарь:
-                {
-                    "alert": bool,
-                    "level": str,       # "INFO" или "WARNING"
-                    "passage_id": str,  # "passage_1" или "passage_2"
-                    "passage_name": str,# "Главный проход" или "Второй проход"
-                    "message": str,
-                    "reason": str,
-                    "photo": bool,
-                }
+            Dict with alert, level, passage_id, passage_name, message, reason.
         """
         now = datetime.now().strftime("%H:%M:%S")
         frame_height = frame.shape[0] if frame is not None else 720
 
-        # ===== СЦЕНАРИЙ 1: ЛИЦО РАСПОЗНАНО (ученик) =====
+        # ===== SCENARIO 1: KNOWN FACE (student) =====
         if face_result and face_result.get("is_known"):
             name = face_result["name"]
 
-            # Кулдаун
             cooldown_key = f"{name}"
             if self._is_on_cooldown(cooldown_key):
                 return {"alert": False, "reason": "COOLDOWN"}
 
-            # Определяем проход по позиции лица
             passage = self.detect_passage(
                 face_bbox=face_bbox,
                 frame_height=frame_height,
@@ -221,23 +157,21 @@ class ZoneChecker:
                 "passage_name": passage["passage_name"],
                 "photo": True,
                 "message": (
-                    f"Ученик: {name}\n"
-                    f"Проход: {passage['passage_name']}\n"
-                    f"Время: {now}"
+                    f"Student: {name}\n"
+                    f"Passage: {passage['passage_name']}\n"
+                    f"Time: {now}"
                 ),
                 "reason": "STUDENT_RECOGNIZED",
             }
 
-        # ===== СЦЕНАРИЙ 2: ЛИЦО НЕ РАСПОЗНАНО или ЛИЦА НЕТ =====
+        # ===== SCENARIO 2: UNKNOWN or NO FACE — check motion =====
         if frame is not None:
             motion = self._detect_motion(frame)
 
             if motion["detected"]:
-                # Кулдаун для неизвестных
                 if self._is_on_cooldown("unknown"):
                     return {"alert": False, "reason": "COOLDOWN"}
 
-                # Определяем проход по позиции движения
                 passage = self.detect_passage(
                     motion_center=motion["center"],
                     frame_height=frame_height,
@@ -252,12 +186,12 @@ class ZoneChecker:
                     "passage_name": passage["passage_name"],
                     "photo": True,
                     "message": (
-                        f"Кто-то прошёл!\n"
-                        f"Лицо НЕ распознано\n"
-                        f"Проход: {passage['passage_name']}\n"
-                        f"Движение: {motion['amount']:.0f}%\n"
-                        f"Время: {now}\n"
-                        f"Охранник: проверить!"
+                        f"Someone passed!\n"
+                        f"Face NOT recognized\n"
+                        f"Passage: {passage['passage_name']}\n"
+                        f"Motion: {motion['amount']:.0f}%\n"
+                        f"Time: {now}\n"
+                        f"Guard: check!"
                     ),
                     "reason": "UNKNOWN_PERSON",
                 }
@@ -267,19 +201,15 @@ class ZoneChecker:
         return {"alert": False, "reason": "NO_DATA"}
 
     # =========================================================================
-    # ДЕТЕКЦИЯ ДВИЖЕНИЯ
+    # MOTION DETECTION
     # =========================================================================
 
     def _detect_motion(self, frame):
         """
-        Детекция движения через сравнение кадров.
+        Motion detection via frame comparison.
 
         Returns:
-            {
-                "detected": bool,
-                "amount": float (0-100),
-                "center": (cx, cy) or None,
-            }
+            Dict with detected, amount (0-100), center (cx, cy).
         """
         result = {"detected": False, "amount": 0.0, "center": None}
 
@@ -330,7 +260,7 @@ class ZoneChecker:
         return result
 
     # =========================================================================
-    # КУЛДАУНЫ
+    # COOLDOWNS
     # =========================================================================
 
     def _is_on_cooldown(self, key):
@@ -347,147 +277,68 @@ class ZoneChecker:
         self.cooldowns.clear()
 
     # =========================================================================
-    # ОТРИСОВКА
+    # DRAWING
     # =========================================================================
 
     def draw_overlay(self, frame, result):
         """
-        Нарисовать зоны проходов и результат на кадре.
+        Draw passage zones and result on frame.
 
         Args:
-            frame: Кадр (numpy.ndarray).
-            result: Словарь от check().
+            frame: Frame (numpy.ndarray).
+            result: Dict from check().
 
         Returns:
-            Кадр с наложенной информацией.
+            Frame with overlaid info.
         """
         display = frame.copy()
         h, w = display.shape[:2]
 
-        # Линия разделения проходов
+        # Dividing line
         line_y = int(h * (self.line_y_percent / 100.0))
 
-        # Полупрозрачные зоны
+        # Semi-transparent zones
         overlay = display.copy()
 
-        # Проход 1 (верх) — лёгкий зелёный
+        # Passage 1 (top) — light green
         cv2.rectangle(overlay, (0, 0), (w, line_y), (0, 100, 0), -1)
-        # Проход 2 (низ) — лёгкий синий
+        # Passage 2 (bottom) — light blue
         cv2.rectangle(overlay, (0, line_y), (w, h), (0, 0, 100), -1)
 
         cv2.addWeighted(overlay, 0.15, display, 0.85, 0, display)
 
-        # Линия разделения
+        # Dividing line
         cv2.line(display, (0, line_y), (w, line_y), (255, 255, 0), 2)
 
-        # Названия проходов
-        put_text(display, self.passage_1_name, (10, 5),
-                 font_size=22, color=(0, 255, 0))
-        put_text(display, self.passage_2_name, (10, line_y + 5),
-                 font_size=22, color=(255, 200, 0))
+        # Passage labels
+        cv2.putText(display, self.passage_1_name, (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        cv2.putText(display, self.passage_2_name, (10, line_y + 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 200, 0), 2)
 
-        # Результат
+        # Alert result
         if result.get("alert"):
             level = result.get("level", "INFO")
             passage = result.get("passage_name", "")
 
             if level == "WARNING":
+                color = (0, 165, 255)
                 text = f"[!] {passage}: {result.get('reason', '')}"
-                bg = (0, 100, 180)
             else:
+                color = (0, 255, 0)
                 text = f"[OK] {passage}: {result.get('reason', '')}"
-                bg = (0, 100, 0)
 
-            put_text(display, text, (10, h - 35),
-                     font_size=22, color=(255, 255, 255), bg_color=bg)
+            # Text background
+            (tw, th), _ = cv2.getTextSize(
+                text, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2
+            )
+            cv2.rectangle(display, (10, h - th - 15), (10 + tw + 10, h - 5),
+                         color, -1)
+            cv2.putText(display, text, (15, h - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
 
         return display
 
 
-# =============================================================================
-# ТЕСТИРОВАНИЕ
-# =============================================================================
-
-def test():
-    """
-    Тестирование ZoneChecker.
-
-    Запуск: python zone_checker.py
-    """
-    print("\n" + "=" * 60)
-    print("SafeSchool - Zone Checker Test")
-    print("Одна камера — два прохода")
-    print("=" * 60 + "\n")
-
-    # Конфигурация проходов (из config.py)
-    passages = {
-        "passage_1": {
-            "name": "Главный проход",
-            "line_y_percent": 50,
-        },
-        "passage_2": {
-            "name": "Второй проход",
-            "line_y_percent": 50,
-        },
-    }
-
-    cooldowns = {
-        "student_seconds": 30,
-        "unknown_seconds": 15,
-    }
-
-    checker = ZoneChecker(passages, cooldowns)
-
-    print("СЦЕНАРИИ:")
-    print("   1. Ученик распознан — лицо в верхней половине (Проход 1)")
-    print("   2. Ученик распознан — лицо в нижней половине (Проход 2)")
-    print("   3. Тот же ученик — кулдаун (не спамит)")
-    print("   4. Нет данных\n")
-
-    # Сценарий 1: Лицо в верхней половине = Проход 1
-    result = checker.check(
-        face_result={"name": "Ахмет", "confidence": 0.92, "is_known": True},
-        face_bbox=[100, 100, 300, 350],  # y=100-350, выше середины (720/2=360)
-        camera_id="main",
-    )
-    print("Сценарий 1 (ученик, лицо сверху):")
-    _print_result(result)
-
-    # Сценарий 2: Лицо в нижней половине = Проход 2
-    checker.clear_all_cooldowns()
-    result = checker.check(
-        face_result={"name": "Дина", "confidence": 0.88, "is_known": True},
-        face_bbox=[200, 400, 400, 650],  # y=400-650, ниже середины
-    )
-    print("Сценарий 2 (ученик, лицо снизу):")
-    _print_result(result)
-
-    # Сценарий 3: Кулдаун
-    result = checker.check(
-        face_result={"name": "Дина", "confidence": 0.88, "is_known": True},
-        face_bbox=[200, 400, 400, 650],
-    )
-    print("Сценарий 3 (кулдаун):")
-    _print_result(result)
-
-    # Сценарий 4: Нет данных
-    checker.clear_all_cooldowns()
-    result = checker.check()
-    print("Сценарий 4 (нет данных):")
-    _print_result(result)
-
-    print("=" * 60)
-    print("[OK] Тест завершён!\n")
-
-
-def _print_result(result):
-    if result.get("alert"):
-        print(f"   [{result['level']}] {result['reason']}")
-        print(f"   Проход: {result.get('passage_name', '?')}")
-        print(f"   {result['message']}\n")
-    else:
-        print(f"   Тихо ({result['reason']})\n")
-
-
 if __name__ == "__main__":
-    test()
+    print("ZoneChecker OK")
