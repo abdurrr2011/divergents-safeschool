@@ -62,14 +62,9 @@ DATABASE = {
 # =============================================================================
 
 TELEGRAM = {
-    # Получи токен у @BotFather -> /newbot
-    "bot_token": "",                   # Токен от BotFather (заполни перед включением)
-    "chat_id": "",                     # Твой Chat ID (узнай у @userinfobot)
-    "enabled": False,                  # Включить после заполнения bot_token и chat_id
-
-    # Права бота
-    "allow_photo": True,               # Можно присылать фото
-    "allow_voice_notes": True,         # Голосовые сообщения
+    "bot_token": "8713618239:AAHLstB70TsyX5nwJyYqXwJL-u5HCfuqkec",
+    "chat_id": 5968583006,
+    "enabled": True,
 }
 
 # =============================================================================
