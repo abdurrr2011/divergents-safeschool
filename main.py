@@ -108,6 +108,7 @@ class SafeSchoolApp:
         print("     Press Q = quit, S = screenshot, I = stats\n")
 
         frame_skip = 0
+        last_faces = []  # Remember last faces to avoid flicker
 
         try:
             while True:
@@ -123,15 +124,21 @@ class SafeSchoolApp:
                 try:
                     if frame_skip % 2 == 0:
                         faces = self.detector.detect(frame)
-                except Exception as e:
+                        if faces:
+                            last_faces = faces  # Save for next frame
+                except Exception:
                     faces = []
 
-                # Process found faces — draw on DISPLAY (not frame!)
+                # Use last known faces if no new detection
+                if not faces and last_faces:
+                    faces = last_faces
+
+                # Process found faces — draw on DISPLAY
                 if faces:
                     try:
                         self._process_faces(faces, display)
-                    except Exception as e:
-                        print(f"\n[ERROR] Processing: {e}")
+                    except Exception:
+                        pass
 
                     self.detections_count += 1
                 else:
