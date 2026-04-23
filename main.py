@@ -162,14 +162,12 @@ class SafeSchoolApp:
                     faces = []
 
                 # 3. Process each found face
+                                # 3. Process each found face
                 if faces:
                     try:
-                        self._process_faces(faces, frame)
+                        self._process_faces(faces, display)
                     except Exception as e:
                         print(f"\n[ERROR] Processing faces: {e}")
-
-                    # Draw face boxes
-                    display = self._draw_faces(display, faces)
                 else:
                     # No faces — check motion (for unknown persons)
                     try:
