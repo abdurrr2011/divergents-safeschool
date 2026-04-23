@@ -13,3 +13,4 @@ numpy
 pillow
 insightface
 onnxruntime
+pyTelegramBotAPI
