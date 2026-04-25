@@ -1,15 +1,15 @@
 """
 SafeSchool - Zone Checker
 ===========================
-One camera watches TWO passages.
+One camera watches TWO passages (side by side).
 Detects WHICH passage a person walked through.
 
 Author: Abdurakhman
 
 Logic:
-    Frame divided by horizontal line:
-        ABOVE line = Passage 1 (Main Passage)
-        BELOW line = Passage 2 (Second Passage)
+    Frame divided by vertical line (X-coordinate):
+        LEFT of line  = Passage 1 (Main Passage)
+        RIGHT of line = Passage 2 (Second Passage)
 """
 
 import time
@@ -28,42 +28,44 @@ class ZoneChecker:
         self.passage_1_name = self.passage_1.get("name", "Main Passage")
         self.passage_2_name = self.passage_2.get("name", "Second Passage")
 
-        self.line_y_percent = self.passage_1.get("line_y_percent", 50)
+        # Vertical line — LEFT = Passage 1, RIGHT = Passage 2
+        self.line_x_percent = self.passage_1.get("line_x_percent", 50)
 
         cooldowns = cooldowns_config or {}
-        self.student_cooldown = cooldowns.get("student_seconds", 30)
-        self.unknown_cooldown = cooldowns.get("unknown_seconds", 15)
+        self.student_cooldown = cooldowns.get("student_seconds", 300)
+        self.unknown_cooldown = cooldowns.get("unknown_seconds", 120)
         self.cooldowns = {}
 
         self.prev_frame_gray = None
 
         print(f"[OK] ZoneChecker ready ({self.passage_1_name} + {self.passage_2_name})")
+        print(f"     Split: vertical line at {self.line_x_percent}% of width")
 
-    def detect_passage(self, face_bbox=None, motion_center=None, frame_height=720):
-        center_y = None
+    def detect_passage(self, face_bbox=None, motion_center=None, frame_width=1280):
+        center_x = None
         method = None
 
         if face_bbox is not None:
             x1, y1, x2, y2 = face_bbox
-            center_y = (y1 + y2) / 2
+            center_x = (x1 + x2) / 2
             method = "face"
         elif motion_center is not None:
-            center_y = motion_center[1]
+            center_x = motion_center[0]
             method = "motion"
 
-        if center_y is None:
-            return {"passage_id": None, "passage_name": "Unknown", "center_y": None, "method": None}
+        if center_x is None:
+            return {"passage_id": None, "passage_name": "Unknown", "center_x": None, "method": None}
 
-        line_y = frame_height * (self.line_y_percent / 100.0)
+        line_x = frame_width * (self.line_x_percent / 100.0)
 
-        if center_y < line_y:
-            return {"passage_id": "passage_1", "passage_name": self.passage_1_name, "center_y": center_y, "method": method}
+        if center_x < line_x:
+            return {"passage_id": "passage_1", "passage_name": self.passage_1_name, "center_x": center_x, "method": method}
         else:
-            return {"passage_id": "passage_2", "passage_name": self.passage_2_name, "center_y": center_y, "method": method}
+            return {"passage_id": "passage_2", "passage_name": self.passage_2_name, "center_x": center_x, "method": method}
 
     def check(self, frame=None, face_result=None, face_bbox=None, camera_id="main"):
         now = datetime.now().strftime("%H:%M:%S")
-        frame_height = frame.shape[0] if frame is not None else 720
+        frame_width = frame.shape[1] if frame is not None else 1280
 
         # SCENARIO 1: Known face
         if face_result and face_result.get("is_known"):
@@ -72,7 +74,7 @@ class ZoneChecker:
             if self._is_on_cooldown(cooldown_key):
                 return {"alert": False, "reason": "COOLDOWN"}
 
-            passage = self.detect_passage(face_bbox=face_bbox, frame_height=frame_height)
+            passage = self.detect_passage(face_bbox=face_bbox, frame_width=frame_width)
             self._set_cooldown(cooldown_key, self.student_cooldown)
 
             return {
@@ -91,7 +93,7 @@ class ZoneChecker:
                 if self._is_on_cooldown("unknown"):
                     return {"alert": False, "reason": "COOLDOWN"}
 
-                passage = self.detect_passage(motion_center=motion["center"], frame_height=frame_height)
+                passage = self.detect_passage(motion_center=motion["center"], frame_width=frame_width)
                 self._set_cooldown("unknown", self.unknown_cooldown)
 
                 return {
