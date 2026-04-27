@@ -3,12 +3,6 @@ SafeSchool — main.py
 =====================
 v1: Камера -> YOLO (люди) -> InsightFace (лица) -> Экран
 
-Что делает:
-  - YOLO рисует рамку [Person] на каждом человеке
-  - InsightFace распознаёт лицо если видит его
-  - Если распознал — показывает имя (зелёный)
-  - Если не распознал — показывает Unknown (красный)
-
 Author: Abdurakhman
 School: Divergents Leadership School
 """
@@ -88,9 +82,15 @@ def main():
     print("Q = выход, S = скриншот\n")
 
     frame_skip = 0
-    no_person_count = 0     # сколько кадров подряд нет людей
-    no_face_count = 0       # сколько кадров подряд нет лиц
-    MAX_EMPTY = 3           # после этого очищаем last_*
+
+    # кеш — чтобы рамки не мигали
+    cached_persons = []
+    cached_face_results = []
+
+    # счётчики — сколько кадров подряд пусто
+    empty_person_frames = 0
+    empty_face_frames = 0
+    CLEAR_AFTER = 5  # после 5 пустых кадров — убрать рамки
 
     try:
         while True:
@@ -101,68 +101,71 @@ def main():
             frame_skip += 1
             display = frame.copy()
 
-            # ── Шаг 1: YOLO — найти людей ──────────────
-            persons = []
-            if frame_skip % 3 == 0:
+            # ── Шаг 1: YOLO — найти людей (каждый 2-й кадр) ──
+            if frame_skip % 2 == 0:
                 try:
+                    new_persons = []
                     results = yolo(frame, conf=yolo_conf, classes=yolo_classes, verbose=False)
                     for r in results:
                         for box in r.boxes:
                             x1, y1, x2, y2 = box.xyxy[0].tolist()
-                            persons.append({"bbox": [x1, y1, x2, y2]})
-                    if persons:
-                        no_person_count = 0
+                            new_persons.append({"bbox": [x1, y1, x2, y2]})
+
+                    if new_persons:
+                        cached_persons = new_persons
+                        empty_person_frames = 0
                     else:
-                        no_person_count += 1
+                        empty_person_frames += 1
+
                 except Exception as e:
                     print(f"[ERROR] YOLO: {e}")
-                    no_person_count += 1
+                    empty_person_frames += 1
 
-            # если людей нет уже несколько кадров — не показываем старые рамки
-            if no_person_count >= MAX_EMPTY:
-                persons = []
-            elif not persons and no_person_count < MAX_EMPTY:
-                # ещё не прошло достаточно кадров — пока не рисуем людей
-                # (ждём результат следующего кадра YOLO)
-                pass
+            # если людей нет 5 кадров — убрать рамки
+            if empty_person_frames >= CLEAR_AFTER:
+                cached_persons = []
 
-            # ── Шаг 2: InsightFace — найти лица ────────
-            faces_raw = []
+            persons = cached_persons
+
+            # ── Шаг 2: InsightFace — найти лица (каждый 2-й кадр) ──
             if frame_skip % 2 == 0:
                 try:
-                    faces_raw = detector.detect(frame)
-                    if faces_raw:
-                        no_face_count = 0
+                    new_faces = detector.detect(frame)
+
+                    if new_faces:
+                        new_face_results = []
+                        for face in new_faces:
+                            if not hasattr(face, 'bbox') or not hasattr(face, 'embedding'):
+                                continue
+                            rec = None
+                            try:
+                                rec = recognizer.recognize(face.embedding)
+                            except Exception:
+                                pass
+                            new_face_results.append({
+                                "bbox": face.bbox.tolist(),
+                                "recognition": rec,
+                            })
+                        cached_face_results = new_face_results
+                        empty_face_frames = 0
                     else:
-                        no_face_count += 1
-                except Exception:
-                    no_face_count += 1
+                        empty_face_frames += 1
 
-            # если лиц нет уже несколько кадров — очищаем
-            if no_face_count >= MAX_EMPTY:
-                faces_raw = []
-
-            # распознаём каждое лицо
-            face_results = []
-            for face in faces_raw:
-                if not hasattr(face, 'bbox') or not hasattr(face, 'embedding'):
-                    continue
-                rec = None
-                try:
-                    rec = recognizer.recognize(face.embedding)
                 except Exception:
-                    pass
-                face_results.append({
-                    "bbox": face.bbox.tolist(),
-                    "recognition": rec,
-                })
+                    empty_face_frames += 1
+
+            # если лиц нет 5 кадров — убрать рамки
+            if empty_face_frames >= CLEAR_AFTER:
+                cached_face_results = []
+
+            face_results = cached_face_results
 
             # ── Шаг 3: Рисуем на кадре ──────────────────
             for person in persons:
                 px1, py1, px2, py2 = [int(v) for v in person["bbox"]]
 
                 label = "Person"
-                color = colors["person_box"]  # жёлтая
+                color = colors["person_box"]
 
                 for fr in face_results:
                     fb = fr["bbox"]
@@ -172,36 +175,29 @@ def main():
                     if px1 <= fcx <= px2 and py1 <= fcy <= py2:
                         rec = fr["recognition"]
                         if rec and rec["is_known"]:
-                            label = f"{rec['name']} ({rec['confidence']:.0%})"
-                            color = colors["known"]  # зелёная
-                        else:
-                            label = "Unknown"
-                            color = colors["unknown"]  # красная
+                            label = rec["name"]
                         break
 
-                cv2.rectangle(display, (px1, py1), (px2, py2), color, 2)
+                cv2.rectangle(display, (px1, py1), (px2, py2), (0, 255, 0), 2)
 
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
                 ty = py1 - 10 if py1 > 30 else py2 + 25
-                cv2.rectangle(display, (px1, ty - th - 5), (px1 + tw + 10, ty + 5), color, -1)
+                cv2.rectangle(display, (px1, ty - th - 5), (px1 + tw + 10, ty + 5), (0, 255, 0), -1)
                 cv2.putText(display, label, (px1 + 5, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
-            # рамки лиц (поменьше)
             for fr in face_results:
                 x1, y1, x2, y2 = [int(v) for v in fr["bbox"]]
                 rec = fr["recognition"]
                 if rec and rec["is_known"]:
-                    fc = colors["known"]
-                    fl = f"{rec['name']} ({rec['confidence']:.0%})"
+                    fl = rec["name"]
                 else:
-                    fc = colors["unknown"]
-                    fl = "Unknown"
+                    continue
 
-                cv2.rectangle(display, (x1, y1), (x2, y2), fc, 1)
+                cv2.rectangle(display, (x1, y1), (x2, y2), (0, 255, 0), 1)
 
                 (tw, th), _ = cv2.getTextSize(fl, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
                 fy = y2 + 18 if y2 + 18 < display.shape[0] - 5 else y1 - 8
-                cv2.rectangle(display, (x1, fy - th - 3), (x1 + tw + 6, fy + 3), fc, -1)
+                cv2.rectangle(display, (x1, fy - th - 3), (x1 + tw + 6, fy + 3), (0, 255, 0), -1)
                 cv2.putText(display, fl, (x1 + 3, fy), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
 
             # ── Шаг 4: Верхняя панель ───────────────────
@@ -215,7 +211,6 @@ def main():
             # ── Показать ────────────────────────────────
             cv2.imshow(window, display)
 
-            # клавиши
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
                 break
