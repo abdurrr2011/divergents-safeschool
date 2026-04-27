@@ -1,16 +1,5 @@
-# SafeSchool — Dependencies
-# Python 3.11.9 (macOS)
-#
-# Устанавливать по шагам:
-#   pip install opencv-python opencv-contrib-python numpy pillow
-#   pip install insightface
-#   pip install onnxruntime
-#   pip install pyTelegramBotAPI   # (когда будешь подключать Telegram)
-
-opencv-python
-opencv-contrib-python
-numpy
-pillow
-insightface
-onnxruntime
-pyTelegramBotAPI
+opencv-python>=4.8.0
+numpy>=1.24.0
+insightface>=0.7.3
+onnxruntime>=1.16.0
+ultralytics>=8.0.0
