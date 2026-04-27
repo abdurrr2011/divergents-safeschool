@@ -68,7 +68,7 @@ def main():
         threshold=FACE["tolerance"],
         encoding_file=FACE["encodings_file"],
     )
-    recognizer.set_app(detector.app)  # общая модель — экономия 400MB RAM
+    recognizer.set_app(detector.app)
     recognizer.load()
 
     # ── Запуск ─────────────────────────────────────────
@@ -88,8 +88,9 @@ def main():
     print("Q = выход, S = скриншот\n")
 
     frame_skip = 0
-    last_faces = []
-    last_persons = []
+    no_person_count = 0     # сколько кадров подряд нет людей
+    no_face_count = 0       # сколько кадров подряд нет лиц
+    MAX_EMPTY = 3           # после этого очищаем last_*
 
     try:
         while True:
@@ -102,7 +103,7 @@ def main():
 
             # ── Шаг 1: YOLO — найти людей ──────────────
             persons = []
-            if frame_skip % 2 == 0:
+            if frame_skip % 3 == 0:
                 try:
                     results = yolo(frame, conf=yolo_conf, classes=yolo_classes, verbose=False)
                     for r in results:
@@ -110,12 +111,20 @@ def main():
                             x1, y1, x2, y2 = box.xyxy[0].tolist()
                             persons.append({"bbox": [x1, y1, x2, y2]})
                     if persons:
-                        last_persons = persons
-                except Exception:
-                    pass
+                        no_person_count = 0
+                    else:
+                        no_person_count += 1
+                except Exception as e:
+                    print(f"[ERROR] YOLO: {e}")
+                    no_person_count += 1
 
-            if not persons and last_persons:
-                persons = last_persons
+            # если людей нет уже несколько кадров — не показываем старые рамки
+            if no_person_count >= MAX_EMPTY:
+                persons = []
+            elif not persons and no_person_count < MAX_EMPTY:
+                # ещё не прошло достаточно кадров — пока не рисуем людей
+                # (ждём результат следующего кадра YOLO)
+                pass
 
             # ── Шаг 2: InsightFace — найти лица ────────
             faces_raw = []
@@ -123,12 +132,15 @@ def main():
                 try:
                     faces_raw = detector.detect(frame)
                     if faces_raw:
-                        last_faces = faces_raw
+                        no_face_count = 0
+                    else:
+                        no_face_count += 1
                 except Exception:
-                    pass
+                    no_face_count += 1
 
-            if not faces_raw and last_faces:
-                faces_raw = last_faces
+            # если лиц нет уже несколько кадров — очищаем
+            if no_face_count >= MAX_EMPTY:
+                faces_raw = []
 
             # распознаём каждое лицо
             face_results = []
@@ -149,7 +161,6 @@ def main():
             for person in persons:
                 px1, py1, px2, py2 = [int(v) for v in person["bbox"]]
 
-                # проверяем — есть ли распознанное лицо внутри Person рамки?
                 label = "Person"
                 color = colors["person_box"]  # жёлтая
 
@@ -168,10 +179,8 @@ def main():
                             color = colors["unknown"]  # красная
                         break
 
-                # рамка Person
                 cv2.rectangle(display, (px1, py1), (px2, py2), color, 2)
 
-                # текст сверху рамки
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
                 ty = py1 - 10 if py1 > 30 else py2 + 25
                 cv2.rectangle(display, (px1, ty - th - 5), (px1 + tw + 10, ty + 5), color, -1)
