@@ -175,30 +175,21 @@ def main():
                     if px1 <= fcx <= px2 and py1 <= fcy <= py2:
                         rec = fr["recognition"]
                         if rec and rec["is_known"]:
-                            label = rec["name"]
+                            label = rec['name']
+                            color = (0, 255, 0)
+                        else:
+                            label = "Person"
+                            color = (0, 0, 255)
                         break
 
-                cv2.rectangle(display, (px1, py1), (px2, py2), (0, 255, 0), 2)
+                cv2.rectangle(display, (px1, py1), (px2, py2), color, 2)
 
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
                 ty = py1 - 10 if py1 > 30 else py2 + 25
-                cv2.rectangle(display, (px1, ty - th - 5), (px1 + tw + 10, ty + 5), (0, 255, 0), -1)
+                cv2.rectangle(display, (px1, ty - th - 5), (px1 + tw + 10, ty + 5), color, -1)
                 cv2.putText(display, label, (px1 + 5, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
-            for fr in face_results:
-                x1, y1, x2, y2 = [int(v) for v in fr["bbox"]]
-                rec = fr["recognition"]
-                if rec and rec["is_known"]:
-                    fl = rec["name"]
-                else:
-                    continue
 
-                cv2.rectangle(display, (x1, y1), (x2, y2), (0, 255, 0), 1)
-
-                (tw, th), _ = cv2.getTextSize(fl, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-                fy = y2 + 18 if y2 + 18 < display.shape[0] - 5 else y1 - 8
-                cv2.rectangle(display, (x1, fy - th - 3), (x1 + tw + 6, fy + 3), (0, 255, 0), -1)
-                cv2.putText(display, fl, (x1 + 3, fy), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
 
             # ── Шаг 4: Верхняя панель ───────────────────
             h, w = display.shape[:2]
