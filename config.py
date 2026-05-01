@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 NVR = {
     "devices": [
         {
-            "name": "UNV #1 ",
+            "name": "UNV #1 (школа)",
             "ip": "192.168.1.100",
             "login": "admin",
             "password": "CHANGEME",       # ← сюда пароль
@@ -24,7 +24,7 @@ NVR = {
             "max_channels": 16,           # пробуем каналы 1-16
         },
         {
-            "name": "UNV #2 ",
+            "name": "UNV #2 (улица/общага)",
             "ip": "192.168.1.30",
             "login": "admin",
             "password": "CHANGEME",       # ← сюда пароль
