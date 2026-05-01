@@ -11,12 +11,40 @@ import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ── Камера ──────────────────────────────────────────────
+# ── NVR — видеорегистраторы ───────────────────────────────
+# Заполни данные от Ержан ага!
+NVR = {
+    "devices": [
+        {
+            "name": "UNV #1 ",
+            "ip": "192.168.1.100",
+            "login": "admin",
+            "password": "CHANGEME",       # ← сюда пароль
+            "port": 554,
+            "max_channels": 16,           # пробуем каналы 1-16
+        },
+        {
+            "name": "UNV #2 ",
+            "ip": "192.168.1.30",
+            "login": "admin",
+            "password": "CHANGEME",       # ← сюда пароль
+            "port": 554,
+            "max_channels": 16,
+        },
+    ],
+    # Формат RTSP для UNV:
+    # rtsp://login:password@ip:port/cam/realmonitor?channel=1&subtype=0
+    # subtype: 0 = HD, 1 = SD (SD быстрее, HD качественнее)
+    "subtype": 1,                        # 1 = SD — быстрее для нескольких камер
+    "reconnect_seconds": 10,             # переподключение через N секунд если отвалилось
+}
+
+# ── Камера (для тестов на веб-камере) ─────────────────────
 CAMERA = {
-    "source": 0,           # 0 = веб-камера, "rtsp://..." = IP-камера
+    "source": 0,           # 0 = веб-камера, "rtsp://..." = одна камера
     "width": 1280,
     "height": 720,
-    "mirror": True,        # зеркально как селфи
+    "mirror": True,        # зеркально (только для веб-камеры)
 }
 
 # ── YOLO — поиск людей в кадре ─────────────────────────
@@ -63,5 +91,6 @@ def ensure_directories():
         os.path.join(BASE_DIR, "data"),
         os.path.join(BASE_DIR, "data", "students_photos"),
         os.path.join(BASE_DIR, "logs"),
+        os.path.join(BASE_DIR, "screenshots"),
     ]:
         os.makedirs(path, exist_ok=True)
