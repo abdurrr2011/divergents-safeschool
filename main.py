@@ -223,9 +223,112 @@ def run_single_camera():
 #  Режим 2: Несколько камер через NVR
 # ═══════════════════════════════════════════════════════════
 
+def _process_camera_frame(frame, cache, yolo, yolo_conf, yolo_classes,
+                          detector, recognizer, frame_skip, CELL_W, CELL_H):
+    """Обработать один кадр камеры: YOLO + InsightFace + рамки.
+    Возвращает маленький кадр (CELL_W x CELL_H) с рамками и полоской.
+    """
+    # уменьшаем кадр
+    small = cv2.resize(frame, (CELL_W, CELL_H - 30))
+    fh, fw = frame.shape[:2]
+
+    # ── YOLO — каждый 3-й кадр ──
+    if frame_skip % 3 == 0:
+        try:
+            new_persons = []
+            results = yolo(frame, conf=yolo_conf, classes=yolo_classes, verbose=False)
+            for r in results:
+                for box in r.boxes:
+                    bx1, by1, bx2, by2 = box.xyxy[0].tolist()
+                    sx1 = int(bx1 * CELL_W / fw)
+                    sy1 = int(by1 * (CELL_H - 30) / fh)
+                    sx2 = int(bx2 * CELL_W / fw)
+                    sy2 = int(by2 * (CELL_H - 30) / fh)
+                    new_persons.append({"bbox": [sx1, sy1, sx2, sy2]})
+
+            if new_persons:
+                cache["persons"] = new_persons
+                cache["empty_person"] = 0
+            else:
+                cache["empty_person"] += 1
+        except Exception:
+            cache["empty_person"] += 1
+
+    if cache["empty_person"] >= 5:
+        cache["persons"] = []
+
+    # ── InsightFace — каждый 5-й кадр ──
+    if frame_skip % 5 == 0:
+        try:
+            new_faces = detector.detect(frame)
+
+            if new_faces:
+                new_face_results = []
+                for face in new_faces:
+                    if not hasattr(face, 'bbox') or not hasattr(face, 'embedding'):
+                        continue
+                    rec = None
+                    try:
+                        rec = recognizer.recognize(face.embedding)
+                    except Exception:
+                        pass
+                    fb = face.bbox.tolist()
+                    sfb = [
+                        int(fb[0] * CELL_W / fw),
+                        int(fb[1] * (CELL_H - 30) / fh),
+                        int(fb[2] * CELL_W / fw),
+                        int(fb[3] * (CELL_H - 30) / fh),
+                    ]
+                    new_face_results.append({
+                        "bbox": sfb,
+                        "recognition": rec,
+                    })
+                cache["faces"] = new_face_results
+                cache["empty_face"] = 0
+            else:
+                cache["empty_face"] += 1
+        except Exception:
+            cache["empty_face"] += 1
+
+    if cache["empty_face"] >= 5:
+        cache["faces"] = []
+
+    # ── Рисуем рамки ──
+    colors = UI["colors"]
+    for person in cache["persons"]:
+        px1, py1, px2, py2 = [int(v) for v in person["bbox"]]
+
+        label = "Person"
+        color = colors["person_box"]
+
+        for fr in cache["faces"]:
+            fb = fr["bbox"]
+            fcx = (fb[0] + fb[2]) / 2
+            fcy = (fb[1] + fb[3]) / 2
+
+            if px1 <= fcx <= px2 and py1 <= fcy <= py2:
+                rec = fr["recognition"]
+                if rec and rec["is_known"]:
+                    label = rec['name']
+                    color = (0, 255, 0)
+                else:
+                    label = "Person"
+                    color = (0, 0, 255)
+                break
+
+        cv2.rectangle(small, (px1, py1), (px2, py2), color, 1)
+
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+        ty = py1 - 5 if py1 > 20 else py2 + 15
+        cv2.rectangle(small, (px1, ty - th - 3), (px1 + tw + 6, ty + 3), color, -1)
+        cv2.putText(small, label, (px1 + 3, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+
+    return small
+
+
 def run_multi_camera():
-    """Несколько камер — автоматический поиск через NVR."""
-    print("\n[MODE] Мульти-камера (NVR)")
+    """Несколько камер — два окна на двух мониторах."""
+    print("\n[MODE] Мульти-камера (NVR, 2 монитора)")
 
     ensure_directories()
 
@@ -283,49 +386,68 @@ def run_multi_camera():
         print("[ERROR] Не удалось запустить камеры!")
         return
 
-    print("\n" + "=" * 50)
-    print(f"[OK] SafeSchool запущен! Камер: {multi.active_count}")
+    # делим камеры на две группы
+    enabled_cams = [i for i, c in enumerate(multi.cameras) if c["enabled"]]
+    n_cams = len(enabled_cams)
+    half = math.ceil(n_cams / 2)
+
+    group1 = enabled_cams[:half]   # первая половина камер
+    group2 = enabled_cams[half:]   # вторая половина камер
+
+    print(f"\n" + "=" * 50)
+    print(f"[OK] SafeSchool запущен! Камер: {n_cams}")
+    print(f"     Монитор 1: {len(group1)} камер")
+    print(f"     Монитор 2: {len(group2)} камер")
     print("=" * 50 + "\n")
 
-    window = "SafeSchool — NVR"
-    colors = UI["colors"]
     school_name = SCHOOL["name"]
-    n_cams = multi.active_count
 
-    # размер одной ячейки в сетке
+    # размер одной ячейки
     CELL_W = 640
     CELL_H = 360
 
-    # вычисляем сетку
-    cols = math.ceil(math.sqrt(n_cams))
-    rows = math.ceil(n_cams / cols)
+    # сетка для каждого монитора
+    def calc_grid(cam_list):
+        n = len(cam_list)
+        if n == 0:
+            return 1, 1, CELL_W, CELL_H
+        c = math.ceil(math.sqrt(n))
+        r = math.ceil(n / c)
+        return c, r, c * CELL_W, r * CELL_H
 
-    GRID_W = cols * CELL_W
-    GRID_H = rows * CELL_H
+    cols1, rows1, GRID1_W, GRID1_H = calc_grid(group1)
+    cols2, rows2, GRID2_W, GRID2_H = calc_grid(group2)
 
-    print(f"Сетка: {cols}x{rows} ({GRID_W}x{GRID_H})")
-    print(f"Камер: {n_cams}")
+    print(f"Монитор 1: {cols1}x{rows1} ({GRID1_W}x{GRID1_H}) — {len(group1)} камер")
+    print(f"Монитор 2: {cols2}x{rows2} ({GRID2_W}x{GRID2_H}) — {len(group2)} камер")
     print("Q = выход, S = скриншот\n")
 
     # кеш для каждой камеры
     cam_caches = {}
-    for i, cam in enumerate(multi.cameras):
-        if cam["enabled"]:
-            cam_caches[i] = {
-                "persons": [],
-                "faces": [],
-                "empty_person": 0,
-                "empty_face": 0,
-            }
+    for i in enabled_cams:
+        cam_caches[i] = {
+            "persons": [],
+            "faces": [],
+            "empty_person": 0,
+            "empty_face": 0,
+        }
 
     frame_skip = 0
+
+    # создаём два окна — ПОЛНОЭКРАННЫЙ РЕЖИМ
+    win1 = "SafeSchool — Монитор 1"
+    win2 = "SafeSchool — Монитор 2"
+    cv2.namedWindow(win1, cv2.WINDOW_NORMAL)
+    cv2.namedWindow(win2, cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty(win1, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+    cv2.setWindowProperty(win2, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
     try:
         while True:
             frame_skip += 1
 
-            # создаём сетку
-            grid = np.zeros((GRID_H, GRID_W, 3), dtype=np.uint8)
+            grid1 = np.zeros((GRID1_H + 30, GRID1_W, 3), dtype=np.uint8)
+            grid2 = np.zeros((GRID2_H + 30, GRID2_W, 3), dtype=np.uint8)
 
             all_frames = multi.get_all_frames()
 
@@ -337,132 +459,61 @@ def run_multi_camera():
                 if cache is None:
                     continue
 
+                # определяем в какую группу
+                if idx in group1:
+                    local_idx = group1.index(idx)
+                    cols = cols1
+                    grid = grid1
+                elif idx in group2:
+                    local_idx = group2.index(idx)
+                    cols = cols2
+                    grid = grid2
+                else:
+                    continue
+
+                # обрабатываем кадр
+                small = _process_camera_frame(
+                    frame, cache, yolo, yolo_conf, yolo_classes,
+                    detector, recognizer, frame_skip, CELL_W, CELL_H
+                )
+
                 # позиция в сетке
-                col = idx % cols
-                row = idx // cols
+                col = local_idx % cols
+                row = local_idx // cols
                 x0 = col * CELL_W
-                y0 = row * CELL_H
+                y0 = row * CELL_H + 30  # +30 для верхней панели
 
-                # уменьшаем кадр
-                small = cv2.resize(frame, (CELL_W, CELL_H - 30))
-
-                # ── YOLO — каждый 3-й кадр (экономия для мульти) ──
-                if frame_skip % 3 == 0:
-                    try:
-                        new_persons = []
-                        results = yolo(frame, conf=yolo_conf, classes=yolo_classes, verbose=False)
-                        for r in results:
-                            for box in r.boxes:
-                                bx1, by1, bx2, by2 = box.xyxy[0].tolist()
-                                # масштабируем к маленькому размеру
-                                sx1 = int(bx1 * CELL_W / frame.shape[1])
-                                sy1 = int(by1 * (CELL_H - 30) / frame.shape[0])
-                                sx2 = int(bx2 * CELL_W / frame.shape[1])
-                                sy2 = int(by2 * (CELL_H - 30) / frame.shape[0])
-                                new_persons.append({"bbox": [sx1, sy1, sx2, sy2]})
-
-                        if new_persons:
-                            cache["persons"] = new_persons
-                            cache["empty_person"] = 0
-                        else:
-                            cache["empty_person"] += 1
-                    except Exception:
-                        cache["empty_person"] += 1
-
-                if cache["empty_person"] >= 5:
-                    cache["persons"] = []
-
-                # ── InsightFace — каждый 5-й кадр (ещё реже для мульти) ──
-                if frame_skip % 5 == 0:
-                    try:
-                        new_faces = detector.detect(frame)
-
-                        if new_faces:
-                            new_face_results = []
-                            for face in new_faces:
-                                if not hasattr(face, 'bbox') or not hasattr(face, 'embedding'):
-                                    continue
-                                rec = None
-                                try:
-                                    rec = recognizer.recognize(face.embedding)
-                                except Exception:
-                                    pass
-                                fb = face.bbox.tolist()
-                                # масштабируем
-                                sfb = [
-                                    int(fb[0] * CELL_W / frame.shape[1]),
-                                    int(fb[1] * (CELL_H - 30) / frame.shape[0]),
-                                    int(fb[2] * CELL_W / frame.shape[1]),
-                                    int(fb[3] * (CELL_H - 30) / frame.shape[0]),
-                                ]
-                                new_face_results.append({
-                                    "bbox": sfb,
-                                    "recognition": rec,
-                                })
-                            cache["faces"] = new_face_results
-                            cache["empty_face"] = 0
-                        else:
-                            cache["empty_face"] += 1
-                    except Exception:
-                        cache["empty_face"] += 1
-
-                if cache["empty_face"] >= 5:
-                    cache["faces"] = []
-
-                # ── Рисуем рамки на маленьком кадре ──
-                for person in cache["persons"]:
-                    px1, py1, px2, py2 = [int(v) for v in person["bbox"]]
-
-                    label = "Person"
-                    color = colors["person_box"]
-
-                    for fr in cache["faces"]:
-                        fb = fr["bbox"]
-                        fcx = (fb[0] + fb[2]) / 2
-                        fcy = (fb[1] + fb[3]) / 2
-
-                        if px1 <= fcx <= px2 and py1 <= fcy <= py2:
-                            rec = fr["recognition"]
-                            if rec and rec["is_known"]:
-                                label = rec['name']
-                                color = (0, 255, 0)
-                            else:
-                                label = "Person"
-                                color = (0, 0, 255)
-                            break
-
-                    cv2.rectangle(small, (px1, py1), (px2, py2), color, 1)
-
-                    (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
-                    ty = py1 - 5 if py1 > 20 else py2 + 15
-                    cv2.rectangle(small, (px1, ty - th - 3), (px1 + tw + 6, ty + 3), color, -1)
-                    cv2.putText(small, label, (px1 + 3, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
-
-                # ── Нижняя полоска с названием камеры ──
+                # нижняя полоска с названием камеры
                 bar = np.zeros((30, CELL_W, 3), dtype=np.uint8)
                 cam_label = f"{cam_info['name']} | FPS: {cam_info.get('fps', 0):.0f}"
                 cv2.putText(bar, cam_label, (5, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1)
 
                 # вставляем в сетку
-                grid[y0:y0 + CELL_H - 30, x0:x0 + CELL_W] = small
-                grid[y0 + CELL_H - 30:y0 + CELL_H, x0:x0 + CELL_W] = bar
+                if y0 + CELL_H <= grid.shape[0]:
+                    grid[y0:y0 + CELL_H - 30, x0:x0 + CELL_W] = small
+                    grid[y0 + CELL_H - 30:y0 + CELL_H, x0:x0 + CELL_W] = bar
 
-            # ── Верхняя панель ──
-            cv2.rectangle(grid, (0, 0), (GRID_W, 30), (30, 30, 30), -1)
-            cv2.putText(grid, f"SafeSchool | Камер: {multi.active_count} | {school_name}",
+            # ── Верхняя панель для каждого монитора ──
+            cv2.rectangle(grid1, (0, 0), (GRID1_W, 30), (30, 30, 30), -1)
+            cv2.putText(grid1, f"SafeSchool | Монитор 1 | Камер: {len(group1)} | {school_name}",
                         (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
 
-            cv2.imshow(window, grid)
+            cv2.rectangle(grid2, (0, 0), (GRID2_W, 30), (30, 30, 30), -1)
+            cv2.putText(grid2, f"SafeSchool | Монитор 2 | Камер: {len(group2)} | {school_name}",
+                        (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+
+            cv2.imshow(win1, grid1)
+            cv2.imshow(win2, grid2)
 
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
                 break
             elif key == ord("s"):
                 timestamp = time.strftime("%Y%m%d_%H%M%S")
-                path = os.path.join("screenshots", f"multi_{timestamp}.jpg")
                 os.makedirs("screenshots", exist_ok=True)
-                cv2.imwrite(path, grid)
-                print(f"[OK] Скриншот: {path}")
+                cv2.imwrite(os.path.join("screenshots", f"monitor1_{timestamp}.jpg"), grid1)
+                cv2.imwrite(os.path.join("screenshots", f"monitor2_{timestamp}.jpg"), grid2)
+                print(f"[OK] Скриншоты сохранены")
 
     except KeyboardInterrupt:
         print("\n[INFO] Остановлено")
