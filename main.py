@@ -535,6 +535,12 @@ def main():
     print(f"{SCHOOL['name']}")
     print("=" * 50)
 
+    # если запущено с --nvr — сразу режим 2 без вопросов (для автозапуска)
+    if "--nvr" in sys.argv:
+        print("\n[AUTO] Автозапуск — NVR режим")
+        run_multi_camera()
+        return
+
     print("""
 Выбери режим:
 
