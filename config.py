@@ -15,21 +15,23 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Заполни данные от Ержан ага!
 NVR = {
     "devices": [
+        # 192.168.1.30 — 25 камер
         {
-            "name": "UNV #1 (школа)",
-            "ip": "192.168.1.100",
-            "login": "admin",
-            "password": "CHANGEME",       # ← сюда пароль
-            "port": 554,
-            "max_channels": 16,           # пробуем каналы 1-16
-        },
-        {
-            "name": "UNV #2 (улица/общага)",
+            "name": "NVR-1 (25 камер)",
             "ip": "192.168.1.30",
             "login": "admin",
-            "password": "CHANGEME",       # ← сюда пароль
+            "password": "",
             "port": 554,
-            "max_channels": 16,
+            "max_channels": 32,
+        },
+        # 192.168.1.100 — 32 камеры
+        {
+            "name": "NVR-2 (32 камеры)",
+            "ip": "192.168.1.100",
+            "login": "admin",
+            "password": "",
+            "port": 554,
+            "max_channels": 32,
         },
     ],
     # Формат RTSP для UNV:
