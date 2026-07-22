@@ -109,7 +109,7 @@ The camera frame is split by a horizontal line at `line_y_percent` (default 50%)
 
 ## License
 
-Private project — not for public distribution.
+MIT
 
 ## Author
 
