@@ -111,6 +111,4 @@ The camera frame is split by a horizontal line at `line_y_percent` (default 50%)
 
 MIT
 
-## Author
 
-**Abdurakhman Sagingaliev** — Divergents Leadership School, Ust-Kamenogorsk, Kazakhstan.
