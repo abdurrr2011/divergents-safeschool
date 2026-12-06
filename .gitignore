@@ -52,3 +52,13 @@ models/
 # Секреты
 .env
 *.env
+
+# Local camera configuration and personal data
+/data/
+/screenshots/
+/logs/
+.env
+nvr.local.json
+.venv/
+venv/
+__pycache__/

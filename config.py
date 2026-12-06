@@ -7,39 +7,28 @@ Author: Abdurakhman
 School: Divergents Leadership School
 """
 
+import json
 import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ── NVR — видеорегистраторы ───────────────────────────────
-# Заполни данные от Ержан ага!
-NVR = {
-    "devices": [
-        # 192.168.1.30 — 25 камер
-        {
-            "name": "NVR-1 (25 камер)",
-            "ip": "192.168.1.30",
-            "login": "admin",
-            "password": "",
-            "port": 554,
-            "max_channels": 32,
-        },
-        # 192.168.1.100 — 32 камеры
-        {
-            "name": "NVR-2 (32 камеры)",
-            "ip": "192.168.1.100",
-            "login": "admin",
-            "password": "",
-            "port": 554,
-            "max_channels": 32,
-        },
-    ],
-    # Формат RTSP для UNV:
-    # rtsp://login:password@ip:port/cam/realmonitor?channel=1&subtype=0
-    # subtype: 0 = HD, 1 = SD (SD быстрее, HD качественнее)
-    "subtype": 1,                        # 1 = SD — быстрее для нескольких камер
-    "reconnect_seconds": 10,             # переподключение через N секунд если отвалилось
-}
+def load_nvr_devices():
+    path = os.getenv("SAFESCHOOL_NVR_CONFIG")
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as config_file:
+        devices = json.load(config_file)
+    fields = {"name", "ip", "login", "password", "port", "max_channels"}
+    if not isinstance(devices, list) or any(
+        not isinstance(device, dict) or not fields <= device.keys()
+        or not isinstance(device["password"], str) or not device["password"]
+        for device in devices
+    ):
+        raise ValueError("Each NVR config entry needs a name, host, credentials, port and channel count.")
+    return devices
+
+
+NVR = {"devices": [], "subtype": 1, "reconnect_seconds": 10}
 
 # ── Камера (для тестов на веб-камере) ─────────────────────
 CAMERA = {
@@ -61,7 +50,7 @@ FACE = {
     "model": "buffalo_l",  # скачивается при первом запуске (~200MB)
     "tolerance": 0.65,     # 0.3 = строже, 0.7 = мягче
     "photos_dir": os.path.join(BASE_DIR, "data", "students_photos"),
-    "encodings_file": os.path.join(BASE_DIR, "data", "face_encodings.pkl"),
+    "encodings_file": os.path.join(BASE_DIR, "data", "face_encodings.npz"),
 }
 
 # ── База данных ────────────────────────────────────────

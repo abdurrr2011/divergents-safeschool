@@ -13,7 +13,8 @@ Author: Abdurakhman
 
 import os
 import glob
-import pickle
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import cv2
 import numpy as np
@@ -23,7 +24,7 @@ class FaceRecognizer:
 
     def __init__(self, photos_dir="data/students_photos/",
                  threshold=0.65,
-                 encoding_file="data/face_encodings.pkl"):
+                 encoding_file="data/face_encodings.npz"):
         self.photos_dir = photos_dir
         self.threshold = threshold
         self.encoding_file = encoding_file
@@ -135,18 +136,32 @@ class FaceRecognizer:
         return 1.0 - (dot / (norm_a * norm_b))
 
     def _save_cache(self):
-        os.makedirs(os.path.dirname(self.encoding_file), exist_ok=True)
-        with open(self.encoding_file, "wb") as f:
-            pickle.dump({
-                "names": self.known_names,
-                "encodings": self.known_encodings,
-            }, f)
+        target = Path(self.encoding_file)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=target.parent, delete=False) as cache:
+            pending = Path(cache.name)
+            try:
+                np.savez(
+                    cache,
+                    names=np.asarray(self.known_names, dtype=str),
+                    encodings=np.asarray(self.known_encodings, dtype=np.float32),
+                )
+                cache.close()
+                pending.replace(target)
+            finally:
+                pending.unlink(missing_ok=True)
 
     def _load_cache(self):
-        with open(self.encoding_file, "rb") as f:
-            data = pickle.load(f)
-        self.known_names = data["names"]
-        self.known_encodings = data["encodings"]
+        with np.load(self.encoding_file, allow_pickle=False) as data:
+            names = data["names"]
+            encodings = data["encodings"]
+        if (names.ndim != 1 or names.dtype.kind != "U" or not names.size
+                or encodings.shape != (names.size, 512)
+                or encodings.dtype.kind != "f"
+                or not np.isfinite(encodings).all()):
+            raise ValueError("Invalid face cache")
+        self.known_names = names.tolist()
+        self.known_encodings = list(encodings)
         self.is_loaded = True
         print(f"[OK] База загружена из кеша: {len(self.known_names)} учеников")
         return True

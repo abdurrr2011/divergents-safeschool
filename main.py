@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from config import CAMERA, YOLO as YOLO_CFG, FACE, DATABASE, UI, SCHOOL, NVR, ensure_directories
+from config import CAMERA, YOLO as YOLO_CFG, FACE, DATABASE, UI, SCHOOL, NVR, ensure_directories, load_nvr_devices
 from camera_manager import CameraManager, MultiCameraManager
 from face_detector import FaceDetector
 from face_recognizer import FaceRecognizer
@@ -330,6 +330,15 @@ def run_multi_camera():
     """Несколько камер — два окна на двух мониторах."""
     print("\n[MODE] Мульти-камера (NVR, 2 монитора)")
 
+    try:
+        devices = load_nvr_devices()
+    except (OSError, ValueError):
+        print("[ERROR] Не удалось прочитать локальную конфигурацию NVR.")
+        return
+    if not devices:
+        print("[ERROR] Укажи локальный файл в SAFESCHOOL_NVR_CONFIG.")
+        return
+
     ensure_directories()
 
     # ── 1. База данных ──
@@ -359,23 +368,16 @@ def run_multi_camera():
 
     # ── 4. NVR — поиск камер ──
     print("\n[4/5] Поиск камер на NVR...")
-    multi = MultiCameraManager(NVR)
-
-    # Проверяем — не забыли ли пароль?
-    for dev in NVR["devices"]:
-        if dev["password"] == "CHANGEME":
-            print(f"\n[ERROR] Пароль не изменён для {dev['name']}!")
-            print(f"Открой config.py и вставь реальный пароль от NVR.")
-            return
+    multi = MultiCameraManager({**NVR, "devices": devices})
 
     cameras = multi.discover_cameras()
 
     if not cameras:
         print("\n[ERROR] Камеры не найдены на NVR!")
         print("Проверь:")
-        print("  1. IP адрес в config.py")
+        print("  1. Адрес NVR в локальной конфигурации")
         print("  2. Логин и пароль")
-        print("  3. ПК подключён к сети 192.168.1.x")
+        print("  3. Подключение к разрешённой сети NVR")
         return
 
     print(f"\n[OK] Найдено камер: {len(cameras)}")
